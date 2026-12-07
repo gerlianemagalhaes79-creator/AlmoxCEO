@@ -68,7 +68,10 @@
         "origin": { "type": "string", "enum": ["contract", "extra"], "description": "Origin of the item (contract or extra)" },
         "quantity": { "type": "number", "description": "Quantity moved" },
         "sector": { "type": "string", "description": "Destination sector for exits" },
-        "date": { "type": "string", "format": "date-time", "description": "Transaction date" }
+        "date": { "type": "string", "format": "date-time", "description": "Official transaction date (may be retroactive or future scheduled)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Actual date and time when the operation was recorded in the system" },
+        "isRetroactive": { "type": "boolean", "description": "Whether the transaction was entered with a past date" },
+        "isScheduled": { "type": "boolean", "description": "Whether the exit was scheduled for a future date with immediate stock deduction" }
       },
       "required": ["item_id", "type", "quantity", "date"]
     },

@@ -79,6 +79,7 @@ export interface Transaction {
   location?: 'Almoxarifado' | 'Farmácia';
   room?: string;
   date: string;
+  createdAt?: string;
   responsible?: string;
   responsibleEmail?: string;
   supplier?: string;
@@ -95,6 +96,7 @@ export interface Transaction {
   batch_number?: string;
   expiry_date?: string;
   isRetroactive?: boolean;
+  isScheduled?: boolean;
   isReturn?: boolean;
   returnReason?: string;
   observation?: string;

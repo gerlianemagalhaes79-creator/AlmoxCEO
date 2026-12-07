@@ -100,7 +100,7 @@ import {
   Area,
   Legend
 } from 'recharts';
-import { format, subDays, isWithinInterval, startOfDay, endOfDay, parseISO, differenceInDays } from 'date-fns';
+import { format, addDays, subDays, isWithinInterval, startOfDay, endOfDay, parseISO, differenceInDays } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
 interface ItemGroup {
@@ -721,7 +721,10 @@ export default function App() {
   const [isRetroactiveDate, setIsRetroactiveDate] = useState<boolean>(false);
   const [retroactiveDate, setRetroactiveDate] = useState<string>('');
   const [retroactiveTime, setRetroactiveTime] = useState<string>('');
-  const [movFilterMode, setMovFilterMode] = useState<'recent' | 'single_date' | 'date_range' | 'all'>('recent');
+  const [exitDateMode, setExitDateMode] = useState<'current' | 'retroactive' | 'scheduled'>('current');
+  const [exitCustomDate, setExitCustomDate] = useState<string>('');
+  const [exitCustomTime, setExitCustomTime] = useState<string>('');
+  const [movFilterMode, setMovFilterMode] = useState<'recent' | 'scheduled' | 'single_date' | 'date_range' | 'all'>('recent');
   const [movSingleDate, setMovSingleDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [movRangeStart, setMovRangeStart] = useState<string>(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
   const [movRangeEnd, setMovRangeEnd] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
@@ -818,6 +821,9 @@ export default function App() {
         setIsRetroactiveDate(false);
         setRetroactiveDate('');
         setRetroactiveTime('');
+        setExitDateMode('current');
+        setExitCustomDate('');
+        setExitCustomTime('');
       }
     }
   }, [showTransactionModal.show, showTransactionModal.type, showTransactionModal.item]);
@@ -2481,6 +2487,7 @@ export default function App() {
               sector: requestData.sector,
               location: batch.location || 'Almoxarifado',
               date: new Date().toISOString(),
+              createdAt: new Date().toISOString(),
               responsible: user?.displayName || user?.email,
               responsibleEmail: user?.email,
               exitReason: 'consumo',
@@ -2728,6 +2735,7 @@ export default function App() {
               sector: requestData.sector,
               location: batch.location || 'Almoxarifado',
               date: new Date().toISOString(),
+              createdAt: new Date().toISOString(),
               responsible: user?.displayName || user?.email,
               responsibleEmail: user?.email,
               exitReason: 'consumo',
@@ -3020,16 +3028,30 @@ export default function App() {
     try {
       const isExit = showTransactionModal.type === 'exit';
       const targetDestinationSector = modalSector?.trim() || '';
+      const todayDateStr = format(new Date(), 'yyyy-MM-dd');
+      const isRetroactiveTx = isExit ? exitDateMode === 'retroactive' : isRetroactiveDate;
+      const isScheduledTx = isExit && exitDateMode === 'scheduled';
+      const customDateStr = isExit ? exitCustomDate : retroactiveDate;
+      const customTimeStr = isExit ? exitCustomTime : retroactiveTime;
 
-      if (isRetroactiveDate) {
-        if (!retroactiveDate) {
+      if (isRetroactiveTx) {
+        if (!customDateStr) {
           showToast(`Por favor, informe a data retroativa da ${isExit ? 'saída' : 'entrada'}.`, 'error');
           return;
         }
-        const [ry, rm, rd] = retroactiveDate.split('-').map(Number);
-        const retroCheckDate = new Date(ry, rm - 1, rd, 23, 59, 59);
-        if (retroCheckDate.getTime() > new Date().getTime()) {
+        if (customDateStr > todayDateStr) {
           showToast('A data retroativa não pode ser futura.', 'error');
+          return;
+        }
+      }
+
+      if (isScheduledTx) {
+        if (!customDateStr) {
+          showToast('Por favor, informe a data futura prevista para a saída programada.', 'error');
+          return;
+        }
+        if (customDateStr <= todayDateStr) {
+          showToast('A saída programada deve possuir uma data posterior à data atual.', 'error');
           return;
         }
       }
@@ -3051,13 +3073,14 @@ export default function App() {
         }
       }
 
-      let finalTransactionDate = new Date().toISOString();
-      if (isRetroactiveDate && retroactiveDate) {
-        const [year, month, day] = retroactiveDate.split('-').map(Number);
+      const recordedAtIso = new Date().toISOString();
+      let finalTransactionDate = recordedAtIso;
+      if ((isRetroactiveTx || isScheduledTx) && customDateStr) {
+        const [year, month, day] = customDateStr.split('-').map(Number);
         let hours = 12;
         let minutes = 0;
-        if (retroactiveTime && retroactiveTime.includes(':')) {
-          const [h, m] = retroactiveTime.split(':').map(Number);
+        if (customTimeStr && customTimeStr.includes(':')) {
+          const [h, m] = customTimeStr.split(':').map(Number);
           if (!isNaN(h)) hours = h;
           if (!isNaN(m)) minutes = m;
         } else {
@@ -3193,8 +3216,9 @@ export default function App() {
               sector: finalSectorValue,
               location: inventoryLocation,
               date: finalTransactionDate,
-              createdAt: new Date().toISOString(),
-              isRetroactive: isRetroactiveDate ? true : false,
+              createdAt: recordedAtIso,
+              isRetroactive: isRetroactiveTx,
+              isScheduled: isScheduledTx,
               responsible: user?.displayName || 'Sistema',
               responsibleEmail: user?.email || '',
               exitReason: exitReason,
@@ -3245,7 +3269,9 @@ export default function App() {
                 quantity: quantity,
                 location: 'Farmácia',
                 date: finalTransactionDate,
-                isRetroactive: isRetroactiveDate ? true : false,
+                createdAt: recordedAtIso,
+                isRetroactive: isRetroactiveTx,
+                isScheduled: isScheduledTx,
                 responsible: 'Sistema (Transferência)',
                 batch_number: currentItemData.batch_number,
                 expiry_date: currentItemData.expiry_date,
@@ -3292,8 +3318,9 @@ export default function App() {
             sector: null,
             location: inventoryLocation,
             date: finalTransactionDate,
-            createdAt: new Date().toISOString(),
-            isRetroactive: isRetroactiveDate ? true : false,
+            createdAt: recordedAtIso,
+            isRetroactive: isRetroactiveTx,
+            isScheduled: false,
             responsible: user?.displayName || 'Sistema',
             responsibleEmail: user?.email || '',
             batch_number: currentItemData.batch_number,
@@ -3359,8 +3386,17 @@ export default function App() {
           handleExportDeliveryReceiptPDF({
             sector: finalSectorValue,
             items: itemsForReceipt,
-            date: finalTransactionDate
+            date: finalTransactionDate,
+            createdAt: recordedAtIso,
+            isScheduled: isScheduledTx
           });
+        }
+
+        if (isScheduledTx) {
+          showToast(
+            `Saída programada para ${format(new Date(finalTransactionDate), 'dd/MM/yyyy')} registrada com baixa imediata no estoque!`,
+            'success'
+          );
         }
       }
 
@@ -3379,6 +3415,9 @@ export default function App() {
       setIsRetroactiveDate(false);
       setRetroactiveDate('');
       setRetroactiveTime('');
+      setExitDateMode('current');
+      setExitCustomDate('');
+      setExitCustomTime('');
 
       // Stock Zero Notifications check
       if (showTransactionModal.type === 'exit') {
@@ -5125,6 +5164,8 @@ export default function App() {
     items: { product_name: string; quantity: number; batch_number?: string; expiry_date?: string; unit_measure?: string }[];
     requestId?: string;
     date: string;
+    createdAt?: string;
+    isScheduled?: boolean;
   }) => {
     try {
       showToast("Gerando Recibo...", "info");
@@ -5222,7 +5263,12 @@ export default function App() {
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(100, 116, 139);
-      doc.text(`Data de Emissão: ${format(new Date(), 'dd/MM/yyyy HH:mm')}`, pageWidth / 2, 40, { align: 'center' });
+      doc.text(
+        `Lançamento no Sistema: ${format(data.createdAt ? new Date(data.createdAt) : new Date(), 'dd/MM/yyyy HH:mm')}`,
+        pageWidth / 2,
+        40,
+        { align: 'center' }
+      );
 
       // Stylized blue separator
       doc.setDrawColor(0, 139, 190);
@@ -5246,11 +5292,19 @@ export default function App() {
       
       doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
-      doc.text(data.requestId ? `Solicitação #${data.requestId.slice(-5).toUpperCase()}` : 'Baixa Direta no Sistema', 52, 68);
+      doc.text(
+        data.requestId
+          ? `Solicitação #${data.requestId.slice(-5).toUpperCase()}`
+          : data.isScheduled
+            ? 'Saída Programada (Baixa Imediata)'
+            : 'Baixa Direta no Sistema',
+        52,
+        68
+      );
       
-      doc.text('DATA DA SAÍDA:', pageWidth - 80, 68);
+      doc.text(data.isScheduled ? 'SAÍDA PREVISTA:' : 'DATA DA SAÍDA:', pageWidth - 82, 68);
       doc.setFont('helvetica', 'bold');
-      doc.text(format(new Date(data.date), 'dd/MM/yyyy'), pageWidth - 50, 68);
+      doc.text(format(new Date(data.date), 'dd/MM/yyyy'), pageWidth - 48, 68);
 
       // Materials Table
       const tableData = data.items.map(i => {
@@ -6119,12 +6173,25 @@ export default function App() {
     .filter(i => !i.deletedAt && (i.location || 'Almoxarifado') === inventoryLocation)
     .reduce((sum, item) => sum + ((Number(item.quantity) || 0) * (Number(item.unit_price) || 0)), 0);
 
+  const isScheduledTransaction = (t: Transaction) => {
+    if (t.isScheduled) return true;
+    if (t.type === 'exit' && t.createdAt) {
+      const txDay = format(new Date(t.date), 'yyyy-MM-dd');
+      const createdDay = format(new Date(t.createdAt), 'yyyy-MM-dd');
+      if (txDay > createdDay) return true;
+    }
+    return false;
+  };
+
   const matchesMovFilter = (t: Transaction) => {
     if (movSearchTerm.trim()) {
       const combined = `${t.item_name} ${t.batch_number || ''} ${t.sector || ''} ${t.supplier || ''} ${t.responsible || ''}`;
       if (!normalizeString(combined).includes(normalizeString(movSearchTerm))) {
         return false;
       }
+    }
+    if (movFilterMode === 'scheduled') {
+      return isScheduledTransaction(t);
     }
     const txDay = format(new Date(t.date), 'yyyy-MM-dd');
     if (movFilterMode === 'single_date') {
@@ -6138,6 +6205,10 @@ export default function App() {
     return true;
   };
 
+  const scheduledExitsCount = transactions.filter(
+    t => !t.deletedAt && (t.location || 'Almoxarifado') === inventoryLocation && isScheduledTransaction(t)
+  ).length;
+
   const recentTransactions = (() => {
     const sevenDaysAgo = startOfDay(subDays(new Date(), 7));
     const activeForLoc = transactions.filter(
@@ -6148,14 +6219,14 @@ export default function App() {
     }
     const weekIds = new Set(
       activeForLoc
-        .filter(t => new Date(t.date) >= sevenDaysAgo || ((t as any).createdAt && new Date((t as any).createdAt) >= sevenDaysAgo))
+        .filter(t => new Date(t.date) >= sevenDaysAgo || (t.createdAt && new Date(t.createdAt) >= sevenDaysAgo))
         .map(t => t.id)
     );
     return activeForLoc
       .filter((t, idx) => weekIds.has(t.id) || idx < 15)
       .sort((a, b) => {
-        const timeA = Math.max(new Date(a.date).getTime(), (a as any).createdAt ? new Date((a as any).createdAt).getTime() : 0);
-        const timeB = Math.max(new Date(b.date).getTime(), (b as any).createdAt ? new Date((b as any).createdAt).getTime() : 0);
+        const timeA = Math.max(new Date(a.date).getTime(), a.createdAt ? new Date(a.createdAt).getTime() : 0);
+        const timeB = Math.max(new Date(b.date).getTime(), b.createdAt ? new Date(b.createdAt).getTime() : 0);
         return timeB - timeA;
       });
   })();
@@ -6168,7 +6239,7 @@ export default function App() {
            matchesMovFilter(t)
     );
     if (movFilterMode === 'recent') {
-      const weekList = base.filter(t => new Date(t.date) >= sevenDaysAgo || ((t as any).createdAt && new Date((t as any).createdAt) >= sevenDaysAgo));
+      const weekList = base.filter(t => new Date(t.date) >= sevenDaysAgo || (t.createdAt && new Date(t.createdAt) >= sevenDaysAgo));
       return weekList.length > 0 ? weekList : base.slice(0, 20);
     }
     return base;
@@ -7205,6 +7276,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => setMovFilterMode('scheduled')}
+                          className={`px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition-all flex items-center gap-1 ${movFilterMode === 'scheduled' ? 'bg-indigo-500 text-white shadow-sm' : 'bg-white/10 text-blue-100 hover:bg-white/20'}`}
+                        >
+                          <Calendar size={11} /> Programadas {scheduledExitsCount > 0 && `(${scheduledExitsCount})`}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setMovFilterMode('single_date')}
                           className={`px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition-all flex items-center gap-1 ${movFilterMode === 'single_date' ? 'bg-amber-500 text-white shadow-sm' : 'bg-white/10 text-blue-100 hover:bg-white/20'}`}
                         >
@@ -7311,14 +7389,41 @@ export default function App() {
                             {t.batch_number ? ` • Lote: ${t.batch_number}` : ''}
                           </p>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2 pt-1.5 border-t border-dashed border-slate-200/80">
-                            <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                              <Clock size={11} />
-                              {new Date(t.date).toLocaleDateString('pt-BR')} às {new Date(t.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                            {t.isRetroactive && (
-                              <span className="text-[9px] text-amber-800 font-extrabold bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded-md">
-                                Retroativo
-                              </span>
+                            {isScheduledTransaction(t) ? (
+                              <>
+                                <span className="text-[10px] text-indigo-700 font-bold flex items-center gap-1 bg-indigo-50 border border-indigo-200/80 px-1.5 py-0.5 rounded-md">
+                                  <Calendar size={11} />
+                                  Saída prevista: {new Date(t.date).toLocaleDateString('pt-BR')} às {new Date(t.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                <span className="text-[9px] text-indigo-800 font-extrabold bg-indigo-100/80 border border-indigo-200 px-1.5 py-0.5 rounded-md">
+                                  Programada • Baixa imediata
+                                </span>
+                                {t.createdAt && (
+                                  <span className="text-[10px] text-slate-500 font-medium flex items-center gap-1">
+                                    <Clock size={10} />
+                                    Lançado em: {new Date(t.createdAt).toLocaleDateString('pt-BR')} às {new Date(t.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
+                                  <Clock size={11} />
+                                  {new Date(t.date).toLocaleDateString('pt-BR')} às {new Date(t.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                {t.isRetroactive && (
+                                  <>
+                                    <span className="text-[9px] text-amber-800 font-extrabold bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded-md">
+                                      Retroativo
+                                    </span>
+                                    {t.createdAt && (
+                                      <span className="text-[10px] text-slate-400 font-medium">
+                                        (Lançado em {new Date(t.createdAt).toLocaleDateString('pt-BR')} às {new Date(t.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </>
                             )}
                             {t.responsible && (
                               <span className="text-[9px] text-blue-800 font-bold bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md">
@@ -7958,6 +8063,13 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setMovFilterMode('scheduled')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${movFilterMode === 'scheduled' ? 'bg-indigo-600 text-white' : 'bg-[#F5F5F4] text-[#57534E] hover:bg-[#E7E5E4]'}`}
+                    >
+                      <Calendar size={13} /> Programadas {scheduledExitsCount > 0 && `(${scheduledExitsCount})`}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setMovFilterMode('single_date')}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${movFilterMode === 'single_date' ? 'bg-amber-600 text-white' : 'bg-[#F5F5F4] text-[#57534E] hover:bg-[#E7E5E4]'}`}
                     >
@@ -8040,7 +8152,8 @@ export default function App() {
                   <table className="w-full text-left border-collapse min-w-[1200px]">
                   <thead>
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
-                    <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Data</th>
+                    <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider whitespace-nowrap">Data da Movimentação</th>
+                    <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider whitespace-nowrap">Lançado no Sistema</th>
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Movimentação</th>
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Item</th>
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Lote</th>
@@ -8056,13 +8169,45 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-[#E7E5E4]">
                     {filteredHistoryTransactions
-                      .map(t => (
-                      <tr key={t.id} className={`hover:bg-[#FAFAF9] transition-all ${t.deletedAt ? 'opacity-60 grayscale-[0.5]' : ''}`}>
+                      .map(t => {
+                        const scheduledTx = isScheduledTransaction(t);
+                        return (
+                      <tr key={t.id} className={`hover:bg-[#FAFAF9] transition-all ${t.deletedAt ? 'opacity-60 grayscale-[0.5]' : scheduledTx ? 'bg-indigo-50/25' : ''}`}>
                         <td className="px-6 py-5 text-sm text-[#57534E] whitespace-nowrap">
-                          <div>{new Date(t.date).toLocaleString('pt-BR')}</div>
-                          {t.isRetroactive && (
+                          <div className={scheduledTx ? 'font-bold text-indigo-900' : ''}>
+                            {new Date(t.date).toLocaleString('pt-BR')}
+                          </div>
+                          {scheduledTx && (
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <span className="inline-block text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                Saída Programada
+                              </span>
+                              <span className="text-[10px] font-medium text-indigo-600">
+                                Data prevista p/ setor
+                              </span>
+                            </div>
+                          )}
+                          {t.isRetroactive && !scheduledTx && (
                             <span className="inline-block mt-1 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
                               Retroativo
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-6 py-5 text-xs text-[#57534E] whitespace-nowrap">
+                          {t.createdAt ? (
+                            <div>
+                              <div className={`font-semibold ${scheduledTx || t.isRetroactive ? 'text-[#1C1917]' : 'text-[#78716C]'}`}>
+                                {new Date(t.createdAt).toLocaleDateString('pt-BR')} às {new Date(t.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                              </div>
+                              {scheduledTx && (
+                                <span className="text-[10px] font-semibold text-emerald-700">
+                                  Baixa imediata efetuada
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[#A8A29E]">
+                              {new Date(t.date).toLocaleDateString('pt-BR')} às {new Date(t.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           )}
                         </td>
@@ -8174,7 +8319,9 @@ export default function App() {
                                     handleExportDeliveryReceiptPDF({
                                       sector: t.sector || 'Sem Setor',
                                       items: sessionItems,
-                                      date: t.date
+                                      date: t.date,
+                                      createdAt: t.createdAt,
+                                      isScheduled: scheduledTx
                                     });
                                   }
                                 }}
@@ -8208,7 +8355,8 @@ export default function App() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                        );
+                      })}
                   </tbody>
                 </table>
                 </div>
@@ -11218,49 +11366,101 @@ export default function App() {
                     </motion.div>
                   )}
 
-                  {/* Opção de Data Retroativa */}
+                  {/* Opção de Data da Saída: Atual, Retroativa ou Programada (Futura) */}
                   <div className="bg-[#F5F5F4] p-4 rounded-2xl border border-stone-200 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${isRetroactiveDate ? 'bg-amber-500 text-white' : 'bg-stone-200 text-stone-600'}`}>
-                          <Calendar size={18} />
-                        </div>
-                        <div className="min-w-0">
-                          <label htmlFor="retroactive-exit-toggle" className="text-xs font-bold text-[#1C1917] cursor-pointer flex items-center gap-1.5 flex-wrap">
-                            <span>Baixa com Data Retroativa</span>
-                            {isRetroactiveDate && (
-                              <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                                Ativado
-                              </span>
-                            )}
-                          </label>
-                          <p className="text-[11px] text-[#78716C] leading-snug">
-                            {isRetroactiveDate 
-                              ? 'A movimentação e o recibo serão emitidos com a data passada informada.' 
-                              : 'Ative para lançar esta saída com uma data anterior à data atual.'}
-                          </p>
-                        </div>
+                    <div className="flex items-center gap-3">
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                        exitDateMode === 'scheduled'
+                          ? 'bg-indigo-600 text-white'
+                          : exitDateMode === 'retroactive'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-stone-200 text-stone-600'
+                      }`}>
+                        <Calendar size={18} />
                       </div>
-                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
-                        <input 
-                          id="retroactive-exit-toggle"
-                          type="checkbox" 
-                          checked={isRetroactiveDate} 
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setIsRetroactiveDate(checked);
-                            if (checked && !retroactiveDate) {
-                              setRetroactiveDate(format(subDays(new Date(), 1), 'yyyy-MM-dd'));
-                              setRetroactiveTime(format(new Date(), 'HH:mm'));
-                            }
-                          }} 
-                          className="sr-only peer"
-                        />
-                        <div className="w-11 h-6 bg-stone-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
-                      </label>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#1C1917] flex items-center gap-1.5 flex-wrap">
+                          <span>Data da Saída</span>
+                          {exitDateMode === 'retroactive' && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                              Retroativa
+                            </span>
+                          )}
+                          {exitDateMode === 'scheduled' && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 border border-indigo-300">
+                              Saída Programada (Baixa Imediata)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#78716C] leading-snug">
+                          {exitDateMode === 'scheduled'
+                            ? 'A baixa no estoque ocorre imediatamente ao confirmar, mantendo a data futura como data oficial da saída.'
+                            : exitDateMode === 'retroactive'
+                              ? 'A movimentação e o recibo serão emitidos com a data passada informada.'
+                              : 'Escolha entre data atual, retroativa ou programar uma saída para uma data futura.'}
+                        </p>
+                      </div>
                     </div>
 
-                    {isRetroactiveDate && (
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExitDateMode('current');
+                          setExitCustomDate('');
+                          setExitCustomTime('');
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all border ${
+                          exitDateMode === 'current'
+                            ? 'bg-[#1C1917] text-white border-[#1C1917] shadow-sm'
+                            : 'bg-white text-[#57534E] border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        Data Atual
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExitDateMode('retroactive');
+                          const todayStr = format(new Date(), 'yyyy-MM-dd');
+                          if (!exitCustomDate || exitCustomDate > todayStr) {
+                            setExitCustomDate(format(subDays(new Date(), 1), 'yyyy-MM-dd'));
+                          }
+                          if (!exitCustomTime) {
+                            setExitCustomTime(format(new Date(), 'HH:mm'));
+                          }
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all border ${
+                          exitDateMode === 'retroactive'
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                            : 'bg-white text-[#57534E] border-stone-200 hover:bg-amber-50 hover:text-amber-800'
+                        }`}
+                      >
+                        Data Retroativa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExitDateMode('scheduled');
+                          const todayStr = format(new Date(), 'yyyy-MM-dd');
+                          if (!exitCustomDate || exitCustomDate <= todayStr) {
+                            setExitCustomDate(format(addDays(new Date(), 1), 'yyyy-MM-dd'));
+                          }
+                          if (!exitCustomTime) {
+                            setExitCustomTime(format(new Date(), 'HH:mm'));
+                          }
+                        }}
+                        className={`px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all border ${
+                          exitDateMode === 'scheduled'
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                            : 'bg-white text-[#57534E] border-stone-200 hover:bg-indigo-50 hover:text-indigo-800'
+                        }`}
+                      >
+                        Data Futura
+                      </button>
+                    </div>
+
+                    {exitDateMode === 'retroactive' && (
                       <motion.div 
                         initial={{ opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: 'auto' }}
@@ -11272,10 +11472,10 @@ export default function App() {
                           </label>
                           <input 
                             type="date"
-                            required={isRetroactiveDate}
+                            required
                             max={format(new Date(), 'yyyy-MM-dd')}
-                            value={retroactiveDate}
-                            onChange={(e) => setRetroactiveDate(e.target.value)}
+                            value={exitCustomDate}
+                            onChange={(e) => setExitCustomDate(e.target.value)}
                             className="w-full px-3.5 py-2.5 bg-white border border-[#E7E5E4] rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-amber-500/20 shadow-sm"
                           />
                         </div>
@@ -11285,10 +11485,48 @@ export default function App() {
                           </label>
                           <input 
                             type="time"
-                            value={retroactiveTime}
-                            onChange={(e) => setRetroactiveTime(e.target.value)}
+                            value={exitCustomTime}
+                            onChange={(e) => setExitCustomTime(e.target.value)}
                             className="w-full px-3.5 py-2.5 bg-white border border-[#E7E5E4] rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-amber-500/20 shadow-sm"
                           />
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {exitDateMode === 'scheduled' && (
+                      <motion.div 
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        className="space-y-3 pt-3 border-t border-dashed border-indigo-200"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-bold text-indigo-900 uppercase mb-1">
+                              Data Prevista da Saída (Futura) *
+                            </label>
+                            <input 
+                              type="date"
+                              required
+                              min={format(addDays(new Date(), 1), 'yyyy-MM-dd')}
+                              value={exitCustomDate}
+                              onChange={(e) => setExitCustomDate(e.target.value)}
+                              className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-indigo-500/20 shadow-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold text-indigo-900 uppercase mb-1">
+                              Horário Previsto (Opcional)
+                            </label>
+                            <input 
+                              type="time"
+                              value={exitCustomTime}
+                              onChange={(e) => setExitCustomTime(e.target.value)}
+                              className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-stone-900 focus:ring-2 focus:ring-indigo-500/20 shadow-sm"
+                            />
+                          </div>
+                        </div>
+                        <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3 text-[11px] text-indigo-900 leading-relaxed">
+                          <span className="font-extrabold">Baixa imediata no estoque:</span> Ao confirmar, a quantidade informada será descontada <span className="font-bold">agora mesmo</span> do estoque disponível, não ficando disponível para outras solicitações. O registro manterá a data futura como data oficial da saída e gravará a data/hora de hoje como momento do lançamento no histórico.
                         </div>
                       </motion.div>
                     )}
@@ -11496,6 +11734,9 @@ export default function App() {
                     setIsRetroactiveDate(false);
                     setRetroactiveDate('');
                     setRetroactiveTime('');
+                    setExitDateMode('current');
+                    setExitCustomDate('');
+                    setExitCustomTime('');
                   }}
                   className="flex-1 px-4 py-3 rounded-xl font-bold text-[#78716C] hover:bg-[#F5F5F4] transition-all"
                 >
@@ -11541,6 +11782,14 @@ export default function App() {
                     <span><strong>Lote:</strong> {targetTrans.batch_number || 'S/N'}</span>
                     {targetTrans.sector && <span>• <strong>Setor:</strong> {targetTrans.sector}</span>}
                   </div>
+                  {isScheduledTransaction(targetTrans) && (
+                    <div className="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 space-y-0.5">
+                      <div><strong>Saída Programada:</strong> {new Date(targetTrans.date).toLocaleDateString('pt-BR')} às {new Date(targetTrans.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+                      {targetTrans.createdAt && (
+                        <div className="text-[10px] text-indigo-600">Lançada no sistema em: {new Date(targetTrans.createdAt).toLocaleDateString('pt-BR')} às {new Date(targetTrans.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+                      )}
+                    </div>
+                  )}
                   <div className="pt-1">
                     <span className={`inline-block text-xs font-black px-2.5 py-1 rounded-lg ${isExitCancel ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800'}`}>
                       {isExitCancel
