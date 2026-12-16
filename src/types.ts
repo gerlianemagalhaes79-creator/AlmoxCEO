@@ -2,9 +2,17 @@ export interface UserProfile {
   id: string;
   name: string;
   email: string;
-  role: 'ADMIN' | 'SETOR' | 'LÍDER';
+  role: 'ADMIN' | 'SETOR' | 'LÍDER' | 'DIRECAO';
   sector?: string;
   allowedSectors?: string[];
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string;
 }
 
 export interface MaterialRequest {

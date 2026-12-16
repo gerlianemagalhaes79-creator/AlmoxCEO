@@ -7,10 +7,22 @@
       "properties": {
         "name": { "type": "string" },
         "email": { "type": "string" },
-        "role": { "type": "string", "enum": ["ADMIN", "SETOR"] },
+        "role": { "type": "string", "enum": ["ADMIN", "DIRECAO", "LÍDER", "SETOR"] },
         "sector": { "type": "string", "description": "Sector name for SETOR users" }
       },
       "required": ["email", "role"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Material category managed manually by Almoxarifado",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Category name", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["name"]
     },
     "Request": {
       "title": "Request",
@@ -19,7 +31,7 @@
       "properties": {
         "sector": { "type": "string" },
         "date": { "type": "string", "format": "date-time" },
-        "status": { "type": "string", "enum": ["PENDENTE", "APROVADO", "SEPARADO", "ENTREGUE", "RECUSADO"] },
+        "status": { "type": "string", "enum": ["PENDENTE", "APROVADO", "SEPARADO", "ENTREGUE", "RECUSADO", "EM_SEPARACAO", "DEVOLUCAO_PENDENTE", "DEVOLUCAO_APROVADA", "DEVOLUCAO_RECUSADA"] },
         "observation": { "type": "string" },
         "requesterEmail": { "type": "string" }
       },
@@ -48,11 +60,12 @@
         "quantity": { "type": "number", "description": "Current quantity in this batch" },
         "min_quantity": { "type": "number", "description": "Minimum quantity for alerts" },
         "expiry_date": { "type": "string", "format": "date", "description": "Expiry date" },
-        "origin": { "type": "string", "enum": ["contract", "extra"], "description": "Origin of the item" },
+        "origin": { "type": "string", "enum": ["contract", "extra", "donation"], "description": "Origin of the item" },
         "unit_price": { "type": "number", "description": "Unit price" },
         "supplier": { "type": "string", "description": "Supplier name" },
         "category": { "type": "string", "description": "Category" },
         "batch_number": { "type": "string", "description": "Batch number" },
+        "location": { "type": "string", "enum": ["Almoxarifado", "Farmácia"], "description": "Storage location" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "quantity", "min_quantity"]
@@ -65,7 +78,7 @@
         "item_id": { "type": "string", "description": "ID of the item document" },
         "item_name": { "type": "string", "description": "Name of the item at time of transaction" },
         "type": { "type": "string", "enum": ["entry", "exit"], "description": "Type of movement" },
-        "origin": { "type": "string", "enum": ["contract", "extra"], "description": "Origin of the item (contract or extra)" },
+        "origin": { "type": "string", "enum": ["contract", "extra", "donation"], "description": "Origin of the item (contract or extra)" },
         "quantity": { "type": "number", "description": "Quantity moved" },
         "sector": { "type": "string", "description": "Destination sector for exits" },
         "date": { "type": "string", "format": "date-time", "description": "Official transaction date (may be retroactive or future scheduled)" },
@@ -112,6 +125,10 @@
     "/users": {
       "schema": "User",
       "description": "Collection of system users"
+    },
+    "/categories": {
+      "schema": "Category",
+      "description": "Collection of manually managed material categories"
     },
     "/requests": {
       "schema": "Request",

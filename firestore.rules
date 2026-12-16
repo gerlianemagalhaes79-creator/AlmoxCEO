@@ -1,49 +1,287 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper Functions
-    function isAuthenticated() {
-      return request.auth != null;
+
+    // Global safety net - deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive & Identity Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 256 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null &&
+             request.auth.token.email != null &&
+             request.auth.token.email_verified == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && userEmail() == 'gerlianemagalhaes79@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(userEmail()));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(userEmail())).data;
+    }
+
+    function isAlmoxarifado() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        (hasUserDoc() && (
+          ('role' in userData() && userData().role == 'ADMIN') ||
+          ('sector' in userData() && userData().sector == 'Almoxarifado')
+        ))
+      );
+    }
+
+    function isDirector() {
+      return !isAlmoxarifado() &&
+             isSignedIn() &&
+             hasUserDoc() && (
+               ('role' in userData() && userData().role == 'DIRECAO') ||
+               ('sector' in userData() && userData().sector == 'Direção')
+             );
+    }
+
+    function isPharmacy() {
+      return !isDirector() &&
+             isSignedIn() &&
+             hasUserDoc() && (
+               ('sector' in userData() && userData().sector == 'Farmácia') ||
+               ('allowedSectors' in userData() && userData().allowedSectors is list && userData().allowedSectors.hasAny(['Farmácia']))
+             );
+    }
+
+    function isActiveOperationalUser() {
+      return isSignedIn() && (isBootstrappedAdmin() || (hasUserDoc() && !isDirector()));
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'role']) &&
+             data.keys().hasOnly(['email', 'name', 'role', 'sector', 'allowedSectors', 'uid', 'lastLogin', 'registeredAt']) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.role in ['ADMIN', 'DIRECAO', 'LÍDER', 'SETOR'] &&
+             (!('name' in data) || data.name == null || (data.name is string && data.name.size() <= 150)) &&
+             (!('sector' in data) || data.sector == null || (data.sector is string && data.sector.size() <= 100)) &&
+             (!('allowedSectors' in data) || (
+               data.allowedSectors is list &&
+               data.allowedSectors.size() <= 20 &&
+               (data.allowedSectors.size() == 0 || data.allowedSectors[0] is string)
+             )) &&
+             (!('uid' in data) || data.uid == null || (data.uid is string && data.uid.size() <= 128)) &&
+             (!('lastLogin' in data) || data.lastLogin == null || (data.lastLogin is string && data.lastLogin.size() <= 64)) &&
+             (!('registeredAt' in data) || data.registeredAt == null || (data.registeredAt is string && data.registeredAt.size() <= 64));
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name']) &&
+             data.keys().hasOnly(['name', 'createdAt', 'updatedAt', 'createdBy']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 150));
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll(['name', 'quantity', 'min_quantity']) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 250 &&
+             data.quantity is number && data.quantity >= 0 &&
+             data.min_quantity is number && data.min_quantity >= 0 &&
+             (!('origin' in data) || data.origin == null || data.origin in ['contract', 'extra', 'donation']) &&
+             (!('location' in data) || data.location == null || data.location in ['Almoxarifado', 'Farmácia']) &&
+             (!('category' in data) || data.category == null || (data.category is string && data.category.size() <= 100)) &&
+             (!('supplier' in data) || data.supplier == null || (data.supplier is string && data.supplier.size() <= 200)) &&
+             (!('batch_number' in data) || data.batch_number == null || (data.batch_number is string && data.batch_number.size() <= 100));
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['item_id', 'type', 'quantity', 'date']) &&
+             data.item_id is string && data.item_id.size() >= 1 && data.item_id.size() <= 256 &&
+             data.type in ['entry', 'exit'] &&
+             data.quantity is number && data.quantity > 0 &&
+             data.date is string && data.date.size() >= 4 && data.date.size() <= 64 &&
+             (!('origin' in data) || data.origin == null || data.origin in ['contract', 'extra', 'donation']) &&
+             (!('location' in data) || data.location == null || data.location in ['Almoxarifado', 'Farmácia']);
+    }
+
+    function isValidRequest(data) {
+      return data.keys().hasAll(['sector', 'date', 'status']) &&
+             data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 100 &&
+             data.date is string && data.date.size() >= 4 && data.date.size() <= 64 &&
+             data.status in ['PENDENTE', 'APROVADO', 'SEPARADO', 'ENTREGUE', 'RECUSADO', 'EM_SEPARACAO', 'DEVOLUCAO_PENDENTE', 'DEVOLUCAO_APROVADA', 'DEVOLUCAO_RECUSADA'];
+    }
+
+    function isValidRequestItem(data) {
+      return data.keys().hasAll(['request_id', 'product_id', 'quantity_requested']) &&
+             data.request_id is string && data.request_id.size() >= 1 && data.request_id.size() <= 256 &&
+             data.product_id is string && data.product_id.size() >= 1 && data.product_id.size() <= 256 &&
+             data.quantity_requested is number && data.quantity_requested >= 0;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'date', 'read']) &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 150 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.message is string && data.message.size() <= 1000 &&
+             data.date is string && data.date.size() <= 64 &&
+             data.read is bool;
+    }
+
+    function isValidDismissedAlert(data) {
+      return data.keys().hasAll(['itemName', 'dismissedAt']) &&
+             data.keys().hasOnly(['itemName', 'dismissedAt']) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 250 &&
+             data.dismissedAt is string && data.dismissedAt.size() <= 64;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{email} {
+      allow get: if isSignedIn() && (
+        isAlmoxarifado() ||
+        isDirector() ||
+        email == userEmail() ||
+        ('role' in resource.data && resource.data.role == 'ADMIN') ||
+        ('sector' in resource.data && resource.data.sector == 'Almoxarifado')
+      );
+      allow list: if isSignedIn() && (
+        isAlmoxarifado() ||
+        isDirector() ||
+        ('role' in resource.data && resource.data.role == 'ADMIN') ||
+        ('sector' in resource.data && resource.data.sector == 'Almoxarifado') ||
+        ('email' in resource.data && resource.data.email == userEmail())
+      );
+      allow create: if isAlmoxarifado() && !isDirector() && isValidUser(incoming());
+      allow update: if isSignedIn() && isValidUser(incoming()) && (
+        (isAlmoxarifado() && !isDirector()) ||
+        (
+          email == userEmail() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'lastLogin']) &&
+          incoming().role == existing().role &&
+          incoming().email == existing().email
+        )
+      );
+      allow delete: if isAlmoxarifado() && !isDirector();
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId);
+      allow list: if isSignedIn();
+      allow create: if isAlmoxarifado() && !isDirector() && isValidId(categoryId) && isValidCategory(incoming());
+      allow update: if isAlmoxarifado() && !isDirector() && isValidId(categoryId) && isValidCategory(incoming());
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(categoryId);
     }
 
     match /items/{itemId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(itemId);
+      allow list: if isSignedIn();
+      allow create: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(itemId) && isValidItem(incoming());
+      allow update: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(itemId) && isValidItem(incoming());
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(itemId);
     }
 
     match /transactions/{transactionId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(transactionId);
+      allow list: if isSignedIn();
+      allow create: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(transactionId) && isValidTransaction(incoming());
+      allow update: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(transactionId) && isValidTransaction(incoming());
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(transactionId);
     }
 
     match /requests/{requestId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(requestId);
+      allow list: if isSignedIn();
+      allow create: if isActiveOperationalUser() && isValidId(requestId) && isValidRequest(incoming()) && (
+        isAlmoxarifado() ||
+        (
+          incoming().status == 'PENDENTE' &&
+          'requesterEmail' in incoming() &&
+          incoming().requesterEmail is string &&
+          incoming().requesterEmail.lower() == userEmail()
+        )
+      );
+      allow update: if isActiveOperationalUser() && isValidId(requestId) && isValidRequest(incoming()) && (
+        isAlmoxarifado() ||
+        (
+          existing().status != 'ENTREGUE' &&
+          (
+            ('requesterEmail' in existing() && existing().requesterEmail is string && existing().requesterEmail.lower() == userEmail()) ||
+            ('sector' in existing() && (
+              ('sector' in userData() && existing().sector == userData().sector) ||
+              ('allowedSectors' in userData() && userData().allowedSectors is list && existing().sector in userData().allowedSectors)
+            ))
+          )
+        )
+      );
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(requestId);
     }
 
     match /request_items/{itemId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
-    }
-
-    match /users/{email} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(itemId);
+      allow list: if isSignedIn();
+      allow create: if isActiveOperationalUser() && isValidId(itemId) && isValidRequestItem(incoming());
+      allow update: if isActiveOperationalUser() && isValidId(itemId) && isValidRequestItem(incoming());
+      allow delete: if isActiveOperationalUser() && isValidId(itemId);
     }
 
     match /notifications/{notificationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        isAlmoxarifado() ||
+        isDirector() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == userEmail()
+      );
+      allow list: if isSignedIn() && (
+        isAlmoxarifado() ||
+        isDirector() ||
+        resource.data.userId == request.auth.uid ||
+        resource.data.userId == userEmail()
+      );
+      allow create: if isActiveOperationalUser() && isValidId(notificationId) && isValidNotification(incoming());
+      allow update: if isActiveOperationalUser() && isValidId(notificationId) && isValidNotification(incoming()) && (
+        isAlmoxarifado() ||
+        isPharmacy() ||
+        existing().userId == request.auth.uid ||
+        existing().userId == userEmail()
+      );
+      allow delete: if isActiveOperationalUser() && isValidId(notificationId) && (
+        isAlmoxarifado() ||
+        isPharmacy() ||
+        existing().userId == request.auth.uid ||
+        existing().userId == userEmail()
+      );
     }
 
     match /dismissed_stock_alerts/{id} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+      allow get: if isSignedIn() && isValidId(id);
+      allow list: if isSignedIn();
+      allow create: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(id) && isValidDismissedAlert(incoming());
+      allow update: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(id) && isValidDismissedAlert(incoming());
+      allow delete: if isActiveOperationalUser() && (isAlmoxarifado() || isPharmacy()) && isValidId(id);
     }
 
     match /settings/{settingId} {
-      allow read: if true;
-      allow write: if isAuthenticated();
+      allow get, list: if true;
+      allow create, update, delete: if isAlmoxarifado() && !isDirector() && isValidId(settingId);
     }
   }
 }

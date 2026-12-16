@@ -82,7 +82,7 @@ import {
 import { initializeApp } from 'firebase/app';
 import { db, auth } from './firebase';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Item, Transaction, UserProfile, MaterialRequest, RequestItem, Notification } from './types';
+import { Item, Transaction, UserProfile, MaterialRequest, RequestItem, Notification, CategoryItem } from './types';
 import { 
   BarChart, 
   Bar, 
@@ -164,6 +164,26 @@ const CATEGORY_COLORS: Record<string, string> = {
   'Manutenção': '#57534e',
   'Outros': '#78716c',
 };
+
+const DEFAULT_CATEGORIES = [
+  'Odontológico',
+  'Médico Hospitalar',
+  'Alimentício',
+  'Expediente',
+  'Higiene',
+  'Radiológico',
+  'Saneante',
+  'Copa & Cozinha',
+  'Papelaria',
+  'EPI',
+  'Gráfica',
+  'Informática',
+  'Limpeza',
+  'Anestésico',
+  'Medicamentos',
+  'Fisioterápicos',
+  'Manutenção'
+];
 
 const getCategoryColor = (cat: string) => {
   if (CATEGORY_COLORS[cat]) return CATEGORY_COLORS[cat];
@@ -318,6 +338,7 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
   const [authSectors, setAuthSectors] = useState<string[]>([]);
+  const [authRole, setAuthRole] = useState<'SETOR' | 'LÍDER' | 'DIRECAO' | 'ADMIN'>('SETOR');
   const [selectedSector, setSelectedSector] = useState(SECTORS[0]);
   const [donationUnitName, setDonationUnitName] = useState('');
   const [donationUnitAddress, setDonationUnitAddress] = useState('');
@@ -401,19 +422,33 @@ export default function App() {
   const [inventorySort, setInventorySort] = useState<'name_asc' | 'name_desc' | 'duration_asc' | 'duration_desc'>('name_asc');
   const [inventoryLocation, setInventoryLocation] = useState<'Almoxarifado' | 'Farmácia'>('Almoxarifado');
 
-  const isAdmin = userProfile?.role === 'ADMIN' || 
-                  user?.email === 'gerlianemagalhaes79@gmail.com' || 
-                  userProfile?.sector === 'Almoxarifado';
+  const isAlmoxarifado = userProfile?.role === 'ADMIN' || 
+                         user?.email?.toLowerCase() === 'gerlianemagalhaes79@gmail.com' || 
+                         userProfile?.sector === 'Almoxarifado';
+  const isDirector = !isAlmoxarifado && !!(
+    userProfile && (
+      userProfile.role === 'DIRECAO' ||
+      userProfile.sector === 'Direção' ||
+      selectedSector === 'Direção'
+    )
+  );
+  const hasFullView = isAlmoxarifado || isDirector;
+  const canMutateStock = !isDirector && (isAlmoxarifado || selectedSector === 'Farmácia' || userProfile?.sector === 'Farmácia');
 
   useEffect(() => {
+    if (hasFullView) return;
     if (userProfile?.sector === 'Farmácia' || selectedSector === 'Farmácia') {
-      if (!isAdmin) {
-        setInventoryLocation('Farmácia');
-      }
-    } else if (!isAdmin) {
+      setInventoryLocation('Farmácia');
+    } else {
       setInventoryLocation('Almoxarifado');
     }
-  }, [selectedSector, userProfile?.sector, isAdmin]);
+  }, [selectedSector, userProfile?.sector, hasFullView]);
+
+  useEffect(() => {
+    if (isDirector && (activeTab === 'new-request' || activeTab === 'my-requests' || activeTab === 'leader-stats')) {
+      setActiveTab('dashboard');
+    }
+  }, [isDirector, activeTab]);
 
   const weeklyExitRates = useMemo(() => {
     const twentyOneDaysAgo = new Date();
@@ -443,7 +478,7 @@ export default function App() {
 
   // Auto-update Minimum Stock based on consumption velocity (5 weeks coverage)
   useEffect(() => {
-    if (!isAdmin || items.length === 0 || transactions.length === 0 || isSyncingStock) return;
+    if (!isAlmoxarifado || items.length === 0 || transactions.length === 0 || isSyncingStock) return;
 
     const syncStockVelocity = async () => {
       const updates: { id: string, newMin: number }[] = [];
@@ -500,7 +535,7 @@ export default function App() {
       clearTimeout(initialSync);
       clearInterval(intervalSync);
     };
-  }, [isAdmin, items, transactions, weeklyExitRates, isSyncingStock]);
+  }, [isAlmoxarifado, items, transactions, weeklyExitRates, isSyncingStock]);
   const [isSubmittingRequest, setIsSubmittingRequest] = useState(false);
   const [editingRequest, setEditingRequest] = useState<MaterialRequest | null>(null);
   const [showRoomInventoryModal, setShowRoomInventoryModal] = useState(false);
@@ -610,9 +645,56 @@ export default function App() {
       medication_type: ''
     }]
   });
-  const [categories, setCategories] = useState<string[]>(['Odontológico', 'Médico Hospitalar', 'Alimentício', 'Expediente', 'Higiene', 'Radiológico', 'Saneante', 'Copa & Cozinha', 'Papelaria', 'EPI', 'Gráfica', 'Informática', 'Limpeza', 'Anestésico', 'Medicamentos', 'Fisioterápicos', 'Manutenção']);
+  const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
+  const [dbCategories, setDbCategories] = useState<CategoryItem[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [showNewCategoryInput, setShowNewCategoryInput] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [showManageCategoriesModal, setShowManageCategoriesModal] = useState(false);
+  const [newManagedCategoryName, setNewManagedCategoryName] = useState('');
+  const [editingManagedCategory, setEditingManagedCategory] = useState<{ id: string; originalName: string; name: string } | null>(null);
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
+  const hasSeededCategoriesRef = useRef(false);
+
+  useEffect(() => {
+    const itemCats = items.filter(i => !i.deletedAt).map(i => i.category).filter(Boolean) as string[];
+    if (dbCategories.length > 0) {
+      const merged = Array.from(new Set([...dbCategories.map(c => c.name), ...itemCats])).sort((a, b) => a.localeCompare(b));
+      setCategories(merged);
+    } else {
+      const merged = Array.from(new Set([...DEFAULT_CATEGORIES, ...itemCats])).sort((a, b) => a.localeCompare(b));
+      setCategories(merged);
+    }
+  }, [dbCategories, items]);
+
+  useEffect(() => {
+    if (!isAlmoxarifado || !categoriesLoaded || dbCategories.length > 0 || hasSeededCategoriesRef.current) return;
+    hasSeededCategoriesRef.current = true;
+
+    const seedCategories = async () => {
+      try {
+        const itemCats = items.filter(i => !i.deletedAt).map(i => i.category).filter(Boolean) as string[];
+        const initialCats = Array.from(new Set([...DEFAULT_CATEGORIES, ...itemCats]));
+        const nowIso = new Date().toISOString();
+        const batch = writeBatch(db);
+        initialCats.forEach(catName => {
+          const safeId = getSafeDocId(catName);
+          if (!safeId) return;
+          batch.set(doc(db, 'categories', safeId), {
+            name: catName,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            createdBy: user?.email || ''
+          }, { merge: true });
+        });
+        await batch.commit();
+      } catch (err) {
+        console.warn("Aviso ao inicializar categorias padrão:", err);
+      }
+    };
+
+    seedCategories();
+  }, [isAlmoxarifado, categoriesLoaded, dbCategories.length, items, user?.email]);
 
   useEffect(() => {
     if (showAddModal) {
@@ -834,7 +916,147 @@ export default function App() {
     }
   }, [activeTab]);
 
+  const ensureCategoryPersisted = async (categoryName: string) => {
+    if (!isAlmoxarifado) return;
+    const trimmed = categoryName.trim();
+    if (!trimmed) return;
+    const safeId = getSafeDocId(trimmed);
+    if (!safeId) return;
+    const alreadyExists = dbCategories.some(c => normalizeString(c.name) === normalizeString(trimmed));
+    if (alreadyExists) return;
+    const nowIso = new Date().toISOString();
+    await setDoc(doc(db, 'categories', safeId), {
+      name: trimmed,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdBy: user?.email || ''
+    }, { merge: true });
+  };
+
+  const handleCreateManagedCategory = async (nameToCreate?: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Apenas usuários do Almoxarifado podem gerenciar categorias.", "error");
+      return;
+    }
+    const trimmed = (nameToCreate !== undefined ? nameToCreate : newManagedCategoryName).trim();
+    if (!trimmed) {
+      showToast("Informe o nome da categoria.", "error");
+      return;
+    }
+    const exists = dbCategories.some(c => normalizeString(c.name) === normalizeString(trimmed)) ||
+                   (dbCategories.length === 0 && categories.some(c => normalizeString(c) === normalizeString(trimmed)));
+    if (exists) {
+      showToast(`A categoria "${trimmed}" já existe.`, "error");
+      return;
+    }
+    const safeId = getSafeDocId(trimmed);
+    if (!safeId) {
+      showToast("Nome de categoria inválido.", "error");
+      return;
+    }
+    setIsSavingCategory(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await setDoc(doc(db, 'categories', safeId), {
+        name: trimmed,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createdBy: user?.email || ''
+      });
+      if (nameToCreate === undefined) {
+        setNewManagedCategoryName('');
+      }
+      showToast(`Categoria "${trimmed}" cadastrada com sucesso!`, "success");
+    } catch (error: any) {
+      console.error("Erro ao cadastrar categoria:", error);
+      showToast(`Erro ao cadastrar categoria: ${error.message}`, "error");
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
+
+  const handleRenameManagedCategory = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Apenas usuários do Almoxarifado podem editar categorias.", "error");
+      return;
+    }
+    if (!editingManagedCategory) return;
+    const trimmedNew = editingManagedCategory.name.trim();
+    const oldName = editingManagedCategory.originalName.trim();
+    if (!trimmedNew) {
+      showToast("O nome da categoria não pode estar vazio.", "error");
+      return;
+    }
+    if (trimmedNew === oldName) {
+      setEditingManagedCategory(null);
+      return;
+    }
+    const duplicate = dbCategories.some(
+      c => c.id !== editingManagedCategory.id && normalizeString(c.name) === normalizeString(trimmedNew)
+    );
+    if (duplicate) {
+      showToast(`Já existe outra categoria chamada "${trimmedNew}".`, "error");
+      return;
+    }
+
+    const newId = getSafeDocId(trimmedNew);
+    if (!newId) {
+      showToast("Nome de categoria inválido.", "error");
+      return;
+    }
+
+    setIsSavingCategory(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const oldDoc = dbCategories.find(c => c.id === editingManagedCategory.id);
+
+      if (editingManagedCategory.id && editingManagedCategory.id === newId) {
+        await updateDoc(doc(db, 'categories', editingManagedCategory.id), {
+          name: trimmedNew,
+          updatedAt: nowIso
+        });
+      } else {
+        await setDoc(doc(db, 'categories', newId), {
+          name: trimmedNew,
+          createdAt: oldDoc?.createdAt || nowIso,
+          updatedAt: nowIso,
+          createdBy: oldDoc?.createdBy || user?.email || ''
+        });
+        if (editingManagedCategory.id) {
+          try {
+            await deleteDoc(doc(db, 'categories', editingManagedCategory.id));
+          } catch (delErr) {
+            console.warn("Aviso ao remover categoria antiga:", delErr);
+          }
+        }
+      }
+
+      const affectedItems = items.filter(
+        i => normalizeString(i.category) === normalizeString(oldName)
+      );
+      for (let i = 0; i < affectedItems.length; i += 400) {
+        const batch = writeBatch(db);
+        affectedItems.slice(i, i + 400).forEach(it => {
+          batch.update(doc(db, 'items', it.id), { category: trimmedNew });
+        });
+        await batch.commit();
+      }
+
+      showToast(`Categoria "${oldName}" atualizada para "${trimmedNew}"!`, "success");
+      setEditingManagedCategory(null);
+    } catch (error: any) {
+      console.error("Erro ao editar categoria:", error);
+      showToast(`Erro ao editar categoria: ${error.message}`, "error");
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
+
   const handleUpdatePrice = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso em modo consulta: edição não permitida.", "error");
+      return;
+    }
     if (!editingPrice) return;
     try {
       const itemToUpdate = items.find(i => i.id === editingPrice.id);
@@ -861,6 +1083,10 @@ export default function App() {
   };
 
   const handleUpdateQuantity = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso em modo consulta: edição de saldo não permitida.", "error");
+      return;
+    }
     if (!editingQuantity) return;
     try {
       await updateDoc(doc(db, 'items', editingQuantity.id), {
@@ -877,6 +1103,10 @@ export default function App() {
   };
 
   const handleUpdateMaterialName = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso em modo consulta: edição não permitida.", "error");
+      return;
+    }
     if (!editingMaterialName || !editingMaterialName.newName.trim()) return;
     const oldName = editingMaterialName.oldName;
     const newName = editingMaterialName.newName.trim();
@@ -920,6 +1150,10 @@ export default function App() {
   };
 
   const handleUpdateCategory = async (targetCategory?: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Apenas usuários do Almoxarifado podem alterar categorias.", "error");
+      return;
+    }
     if (!editingCategory) return;
     
     let newCat = (targetCategory !== undefined ? targetCategory : editingCategory.currentCategory).trim();
@@ -933,6 +1167,8 @@ export default function App() {
     }
 
     try {
+      await ensureCategoryPersisted(newCat);
+
       if (editingCategory.itemId) {
         await updateDoc(doc(db, 'items', editingCategory.itemId), {
           category: newCat
@@ -956,10 +1192,6 @@ export default function App() {
         showToast(`Categoria de "${editingCategory.name}" alterada para "${newCat}" com sucesso!`, "success");
       }
 
-      if (!categories.includes(newCat)) {
-        setCategories(prev => [...prev, newCat]);
-      }
-
       setEditingCategory(null);
       setCustomNewCategory('');
     } catch (error: any) {
@@ -970,6 +1202,10 @@ export default function App() {
   };
 
   const handleModalChangeCategory = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Apenas usuários do Almoxarifado podem alterar categorias.", "error");
+      return;
+    }
     if (!categoryModalMaterial) {
       showToast("Selecione o material que deseja alterar.", "error");
       return;
@@ -987,6 +1223,8 @@ export default function App() {
 
     setIsUpdatingCategory(true);
     try {
+      await ensureCategoryPersisted(newCat);
+
       const itemsToUpdate = items.filter(i => i.name === categoryModalMaterial);
       if (itemsToUpdate.length === 0) {
         showToast("Nenhum item encontrado com esse nome.", "error");
@@ -1001,10 +1239,6 @@ export default function App() {
           batch.update(doc(db, 'items', item.id), { category: newCat });
         });
         await batch.commit();
-      }
-
-      if (!categories.includes(newCat)) {
-        setCategories(prev => [...prev, newCat]);
       }
 
       showToast(`Categoria do material "${categoryModalMaterial}" alterada para "${newCat}" com sucesso!`, "success");
@@ -1022,6 +1256,10 @@ export default function App() {
   };
 
   const handleMergeSuppliers = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso restrito ao Almoxarifado.", "error");
+      return;
+    }
     if (!sourceSupplier || !targetSupplier || sourceSupplier === targetSupplier) {
       showToast("Selecione fornecedores diferentes para mesclar.", "error");
       return;
@@ -1067,6 +1305,10 @@ export default function App() {
   };
 
   const handleMergeItems = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso restrito ao Almoxarifado.", "error");
+      return;
+    }
     if (!sourceItemName || !targetItemName || sourceItemName === targetItemName) {
       showToast("Selecione itens diferentes para mesclar.", "error");
       return;
@@ -1112,6 +1354,10 @@ export default function App() {
   };
 
   const handleDeleteTestData = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Acesso restrito ao Almoxarifado.", "error");
+      return;
+    }
     const confirmation = deleteTestConfirmInput.trim().toUpperCase();
     if (confirmation !== 'TESTE' && confirmation !== 'CONFIRMAR' && confirmation !== 'EXCLUIR') {
       showToast("Digite CONFIRMAR, TESTE ou EXCLUIR para autorizar a remoção.", "error");
@@ -1274,7 +1520,12 @@ export default function App() {
                 setSelectedSector(profile.sector);
               }
 
-              if (profile.role === 'ADMIN' || userEmail === 'gerlianemagalhaes79@gmail.com' || profile.sector === 'Almoxarifado') {
+              const isDirectorProfile =
+                profile.role === 'DIRECAO' ||
+                profile.sector === 'Direção' ||
+                (profile.allowedSectors && profile.allowedSectors.length === 1 && profile.allowedSectors[0] === 'Direção');
+
+              if (profile.role === 'ADMIN' || userEmail === 'gerlianemagalhaes79@gmail.com' || profile.sector === 'Almoxarifado' || isDirectorProfile) {
                 setActiveTab('dashboard');
               } else {
                 setActiveTab('my-requests');
@@ -1347,11 +1598,22 @@ export default function App() {
       handleFirestoreError(error, OperationType.LIST, 'request_items');
     });
 
+    const qCategories = query(collection(db, 'categories'), orderBy('name', 'asc'));
+    const unsubscribeCategories = onSnapshot(qCategories, (snapshot) => {
+      const catsData = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as CategoryItem));
+      setDbCategories(catsData);
+      setCategoriesLoaded(true);
+    }, (error) => {
+      console.warn("Erro ao carregar categorias:", error);
+      setCategoriesLoaded(true);
+    });
+
     return () => {
       unsubscribeItems();
       unsubscribeTrans();
       unsubscribeRequests();
       unsubscribeReqItems();
+      unsubscribeCategories();
     };
   }, [user]);
 
@@ -1362,7 +1624,7 @@ export default function App() {
     }
 
     const notificationIds = [user.uid];
-    if (isAdmin) {
+    if (hasFullView) {
       notificationIds.push('ADMIN_GROUP');
     }
 
@@ -1388,11 +1650,11 @@ export default function App() {
     return () => {
       unsubscribeNotifications();
     };
-  }, [user, isAdmin]);
+  }, [user, hasFullView]);
 
   // Retroactive check to sync materials that are currently with zero stock as notifications for administrators
   useEffect(() => {
-    if (!isAdmin || items.length === 0) return;
+    if (!isAlmoxarifado || items.length === 0) return;
 
     const runRetroactiveStockCheck = async () => {
       try {
@@ -1474,13 +1736,13 @@ export default function App() {
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [items, notifications, isAdmin]);
+  }, [items, notifications, isAlmoxarifado]);
 
   useEffect(() => {
     if (!user || !userProfile) return;
     
     let unsubscribeUsers = () => {};
-    if (user.email === 'gerlianemagalhaes79@gmail.com' || userProfile.role === 'ADMIN' || selectedSector === 'Almoxarifado') {
+    if (isAlmoxarifado) {
       // Ensure master admin exists in the database
       const masterAdmins = [
         { email: 'gerlianemagalhaes79@gmail.com', name: 'Admin' }
@@ -1512,7 +1774,9 @@ export default function App() {
           console.warn("Could not remove poli.almoxarifado@gmail.com:", err);
         }
       })();
+    }
 
+    if (hasFullView) {
       const qUsers = query(collection(db, 'users'), orderBy('name', 'asc'));
       unsubscribeUsers = onSnapshot(qUsers, (snapshot) => {
         setUsersList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as UserProfile)));
@@ -1521,7 +1785,7 @@ export default function App() {
       });
     }
     return () => unsubscribeUsers();
-  }, [user, userProfile]);
+  }, [user, userProfile, isAlmoxarifado, hasFullView]);
 
   const handleGoogleLogin = async () => {
     const provider = new GoogleAuthProvider();
@@ -1568,6 +1832,10 @@ export default function App() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAlmoxarifado) {
+      showToast("Apenas o Almoxarifado pode cadastrar usuários.", "error");
+      return;
+    }
     if (!authEmail || !authName || authSectors.length === 0) {
       showToast("Preencha todos os campos e selecione ao menos um setor.", "error");
       return;
@@ -1577,7 +1845,7 @@ export default function App() {
       // Just create/update the document in Firestore using email as ID
       // This allows the user to log in via Google later
       const userDocId = authEmail.toLowerCase().trim();
-      const role = userDocId === 'gerlianemagalhaes79@gmail.com' ? 'ADMIN' : 'SETOR';
+      const role = userDocId === 'gerlianemagalhaes79@gmail.com' ? 'ADMIN' : authRole;
       
       await setDoc(doc(db, 'users', userDocId), {
         email: userDocId,
@@ -1592,6 +1860,7 @@ export default function App() {
       setAuthEmail('');
       setAuthName('');
       setAuthSectors([]);
+      setAuthRole('SETOR');
       setIsRegistering(false);
     } catch (error: any) {
       handleFirestoreError(error, OperationType.WRITE, 'users');
@@ -1604,6 +1873,10 @@ export default function App() {
   const handleLogout = () => signOut(auth);
 
   const handleDeleteTransaction = async (id: string, reason: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     if (!id) return;
     try {
       let cancelledTrans: Transaction | null = null;
@@ -1734,6 +2007,10 @@ export default function App() {
   };
 
   const handleRecoverTransaction = async (id: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     if (!id) return;
     try {
       await runTransaction(db, async (transaction) => {
@@ -1786,6 +2063,10 @@ export default function App() {
   };
 
   const handleRecoverAllTransactions = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const deletedTrans = transactions.filter(t => !!t.deletedAt);
     if (deletedTrans.length === 0) return;
     
@@ -1804,6 +2085,10 @@ export default function App() {
   };
 
   const handleSubmitRequest = async () => {
+    if (isDirector) {
+      showToast("Perfil da Direção funciona em modo consulta.", "error");
+      return;
+    }
     if (requestBasket.length === 0) {
       showToast("Adicione pelo menos um item à solicitação.", "error");
       return;
@@ -1944,10 +2229,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (isAdmin) {
+    if (isAlmoxarifado) {
       cleanupOldDeletedData();
     }
-  }, [isAdmin]);
+  }, [isAlmoxarifado]);
 
   const cleanupOldDeletedData = async () => {
     const threeDaysAgo = subDays(new Date(), 3);
@@ -1976,6 +2261,10 @@ export default function App() {
   };
 
   const handleDeleteItem = async (itemId: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     if (!window.confirm("Tem certeza que deseja enviar este item para a lixeira? Ele será excluído definitivamente após 3 dias.")) return;
     try {
       await updateDoc(doc(db, 'items', itemId), {
@@ -2001,24 +2290,26 @@ export default function App() {
       return;
     }
 
-    try {
-      const batch = writeBatch(db);
-      let updatedAny = false;
-      filteredRequests.forEach(req => {
-        if (req.status === 'PENDENTE') {
-          batch.update(doc(db, 'requests', req.id), {
-            status: 'EM_SEPARACAO',
-            updatedAt: serverTimestamp()
-          });
-          updatedAny = true;
+    if (isAlmoxarifado) {
+      try {
+        const batch = writeBatch(db);
+        let updatedAny = false;
+        filteredRequests.forEach(req => {
+          if (req.status === 'PENDENTE') {
+            batch.update(doc(db, 'requests', req.id), {
+              status: 'EM_SEPARACAO',
+              updatedAt: serverTimestamp()
+            });
+            updatedAny = true;
+          }
+        });
+        if (updatedAny) {
+          await batch.commit();
+          showToast("Status das solicitações atualizado para 'Em Separação'!", "success");
         }
-      });
-      if (updatedAny) {
-        await batch.commit();
-        showToast("Status das solicitações atualizado para 'Em Separação'!", "success");
+      } catch (error) {
+        console.error("Erro ao atualizar status para EM_SEPARACAO:", error);
       }
-    } catch (error) {
-      console.error("Erro ao atualizar status para EM_SEPARACAO:", error);
     }
 
     const printWindow = window.open('', '_blank');
@@ -2152,7 +2443,15 @@ export default function App() {
   };
 
   const handleDeleteRequest = async (requestId: string) => {
+    if (isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const reqToDel = requests.find(r => r.id === requestId);
+    if (!isAlmoxarifado && reqToDel?.requesterEmail !== user?.email) {
+      showToast("Você só pode excluir suas próprias solicitações pendentes.", "error");
+      return;
+    }
     if (reqToDel?.status === 'ENTREGUE') {
       showToast("Não é possível excluir uma solicitação que já foi entregue.", "error");
       return;
@@ -2172,6 +2471,10 @@ export default function App() {
   };
 
   const handleAddExtraItemToRequest = async (requestId: string, productName: string, productId: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setIsAdminAddingItem(true);
     try {
       const newItem: Omit<RequestItem, 'id'> = {
@@ -2194,6 +2497,10 @@ export default function App() {
   };
 
   const handleUpdateObservation = async (requestId: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'requests', requestId), { 
         adminObservation: adminObservation 
@@ -2206,8 +2513,8 @@ export default function App() {
   };
 
   const handlePrintSingleRequest = async (request: MaterialRequest) => {
-    // 1. If the request is in PENDENTE state, transition it to EM_SEPARACAO
-    if (request.isNewFlow && request.status === 'PENDENTE') {
+    // 1. If the request is in PENDENTE state, transition it to EM_SEPARACAO (Almoxarifado only)
+    if (isAlmoxarifado && request.isNewFlow && request.status === 'PENDENTE') {
       try {
         await updateDoc(doc(db, 'requests', request.id), {
           status: 'EM_SEPARACAO',
@@ -2357,6 +2664,10 @@ export default function App() {
   };
 
   const handleApproveAndDeliverNewRequest = async (requestId: string, currentRequestItems: RequestItem[]) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     try {
       showToast("Processando aprovação e baixa no estoque...", "info");
       
@@ -2577,6 +2888,10 @@ export default function App() {
 
 
   const handleApproveRequest = async (requestId: string, items: RequestItem[]) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     try {
       const batch = writeBatch(db);
       const requestRef = doc(db, 'requests', requestId);
@@ -2613,6 +2928,10 @@ export default function App() {
   };
 
   const handleDeliverRequest = async (requestId: string, requestItems: RequestItem[]) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     try {
       showToast("Processando entrega... Aguarde.", "info");
       
@@ -2820,6 +3139,10 @@ export default function App() {
   };
 
   const handleRejectRequest = async (requestId: string) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     try {
       await updateDoc(doc(db, 'requests', requestId), { 
         status: 'RECUSADO',
@@ -2846,6 +3169,10 @@ export default function App() {
 
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canMutateStock) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     
     try {
       if (isRetroactiveDate) {
@@ -2994,6 +3321,10 @@ export default function App() {
         }
       }
 
+      if (isAlmoxarifado && bulkEntry.category) {
+        await ensureCategoryPersisted(bulkEntry.category);
+      }
+
       setShowAddModal(false);
       setIsRetroactiveDate(false);
       setRetroactiveDate('');
@@ -3024,6 +3355,10 @@ export default function App() {
 
   const handleTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canMutateStock) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     
     try {
       const isExit = showTransactionModal.type === 'exit';
@@ -3445,7 +3780,7 @@ export default function App() {
           'Quantidade Total': item.totalQuantity,
           'Destino': 'TOTAL'
         };
-        if (isAdmin) row['Valor Total (BRL)'] = item.totalValue;
+        if (hasFullView) row['Valor Total (BRL)'] = item.totalValue;
         exportData.push(row);
         
         // Sector breakdown rows
@@ -3457,7 +3792,7 @@ export default function App() {
             'Quantidade Total': qty,
             'Destino': sector
           };
-          if (isAdmin) subRow['Valor Total (BRL)'] = '';
+          if (hasFullView) subRow['Valor Total (BRL)'] = '';
           exportData.push(subRow);
         });
       });
@@ -3874,8 +4209,8 @@ export default function App() {
   }, [showTransactionModal.show, showTransactionModal.item]);
 
   const handleExportPCA = () => {
-    if (selectedSector !== 'Almoxarifado') {
-      showToast("Acesso restrito ao Almoxarifado.", "error");
+    if (!hasFullView) {
+      showToast("Acesso restrito ao Almoxarifado e Direção.", "error");
       return;
     }
     try {
@@ -4983,6 +5318,10 @@ export default function App() {
   }, []);
 
   const handleLetterheadUpload = async (file: File) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     if (file.size > 5 * 1024 * 1024) {
       showToast("Imagem muito grande. Máximo 5MB.", "error");
       return;
@@ -5004,6 +5343,10 @@ export default function App() {
   };
 
   const handleRemoveLetterhead = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setLetterheadImage(null);
     localStorage.removeItem('letterhead_image_base64');
     try {
@@ -5016,6 +5359,10 @@ export default function App() {
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -5040,6 +5387,10 @@ export default function App() {
   };
 
   const handleRemoveLogo = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setAppLogo(null);
     localStorage.removeItem('app_logo_base64');
     try {
@@ -5052,6 +5403,10 @@ export default function App() {
   };
 
   const handleRectangularLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -5076,6 +5431,10 @@ export default function App() {
   };
 
   const handleRemoveRectangularLogo = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setAppRectangularLogo(null);
     localStorage.removeItem('app_rectangular_logo_base64');
     try {
@@ -5088,6 +5447,10 @@ export default function App() {
   };
 
   const handlePoliclinicaLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -5112,6 +5475,10 @@ export default function App() {
   };
 
   const handleRemovePoliclinicaLogo = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setPoliclinicaLogo(null);
     localStorage.removeItem('policlinica_logo_base64');
     try {
@@ -5124,6 +5491,10 @@ export default function App() {
   };
 
   const handleConsorcioLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -5148,6 +5519,10 @@ export default function App() {
   };
 
   const handleRemoveConsorcioLogo = async () => {
+    if (!isAlmoxarifado) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
     setConsorcioLogo(null);
     localStorage.removeItem('consorcio_logo_base64');
     try {
@@ -5477,8 +5852,8 @@ export default function App() {
       doc.text(`Período: ${format(parseISO(reportRange.start), 'dd/MM/yyyy')} a ${format(parseISO(reportRange.end), 'dd/MM/yyyy')}`, 14, 46);
       doc.text(`Emitido em: ${format(new Date(), 'dd/MM/yyyy HH:mm')}`, 14, 51);
       
-      // Summary Box (Minimalist) - Only for Admin
-      if (isAdmin) {
+      // Summary Box (Minimalist) - Only for Full View
+      if (hasFullView) {
         const totalValue = reportData.consumptionReport.reduce((sum, i) => sum + i.totalValue, 0);
         doc.setFillColor(250, 250, 249); // stone-50
         doc.roundedRect(pageWidth - 85, 35, 71, 18, 2, 2, 'F');
@@ -5498,7 +5873,7 @@ export default function App() {
         const rowHeader: any[] = [
           { 
             content: sectorGroup.sector, 
-            colSpan: isAdmin ? 4 : 3, 
+            colSpan: hasFullView ? 4 : 3, 
             styles: { 
               fillColor: [250, 250, 249],
               textColor: [28, 25, 23], 
@@ -5509,7 +5884,7 @@ export default function App() {
           }
         ];
 
-        if (isAdmin) {
+        if (hasFullView) {
           rowHeader.push({ 
             content: new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(sectorGroup.totalValue), 
             styles: { 
@@ -5530,7 +5905,7 @@ export default function App() {
             { content: item.quantity.toString(), styles: { halign: 'center' } }
           ];
 
-          if (isAdmin) {
+          if (hasFullView) {
             row.push({ content: new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.value), styles: { halign: 'right' } });
           }
 
@@ -5539,7 +5914,7 @@ export default function App() {
       });
       
       const headers = ['Item / Produto', 'Categoria', 'Qtd'];
-      if (isAdmin) headers.push('Total (R$)');
+      if (hasFullView) headers.push('Total (R$)');
 
       autoTable(doc, {
         startY: 60,
@@ -5594,10 +5969,7 @@ export default function App() {
   const reportData = useMemo(() => {
     const start = startOfDay(parseISO(reportRange.start));
     const end = endOfDay(parseISO(reportRange.end));
-    const isAdmin = userProfile?.role === 'ADMIN' || 
-                    user?.email === 'gerlianemagalhaes79@gmail.com' || 
-                    userProfile?.sector === 'Almoxarifado';
-    const effectiveSectorFilter = isAdmin ? reportSectorFilter : (selectedSector || 'none');
+    const effectiveSectorFilter = hasFullView ? reportSectorFilter : (selectedSector || 'none');
 
     const filteredTrans = transactions.filter(t => {
       if (t.deletedAt) return false;
@@ -5652,8 +6024,8 @@ export default function App() {
     const filteredItems = items.filter(item => {
       if (item.deletedAt) return false;
       
-      // If not admin, only see items from their own location
-      if (!isAdmin) {
+      // If not full view, only see items from their own location
+      if (!hasFullView) {
         const userLocation = userProfile?.sector === 'Farmácia' ? 'Farmácia' : 'Almoxarifado';
         return (item.location || 'Almoxarifado') === userLocation;
       }
@@ -5700,8 +6072,8 @@ export default function App() {
     const filteredItemsForValue = items.filter(item => {
       if (item.deletedAt) return false;
       
-      // If not admin, only see items from their own location
-      if (!isAdmin) {
+      // If not full view, only see items from their own location
+      if (!hasFullView) {
         const userLocation = userProfile?.sector === 'Farmácia' ? 'Farmácia' : 'Almoxarifado';
         return (item.location || 'Almoxarifado') === userLocation;
       }
@@ -5883,11 +6255,11 @@ export default function App() {
       const request = requests.find(r => r.id === ri.request_id);
       if (!request) return;
       
-      // If not admin, only count items from their own sector
-      if (!isAdmin && request.sector !== selectedSector) return;
+      // If not full view, only count items from their own sector
+      if (!hasFullView && request.sector !== selectedSector) return;
       
-      // If admin and sector filter is active, filter by that sector
-      if (isAdmin && reportSectorFilter !== 'all' && request.sector !== reportSectorFilter) return;
+      // If full view and sector filter is active, filter by that sector
+      if (hasFullView && reportSectorFilter !== 'all' && request.sector !== reportSectorFilter) return;
 
       mostRequested[ri.product_name] = (mostRequested[ri.product_name] || 0) + ri.quantity_requested;
     });
@@ -5991,7 +6363,7 @@ export default function App() {
       totalReturnsCount,
       totalReturnsValue
     };
-  }, [transactions, items, reportRange, reportSectorFilter, allRequestItems, requests, userProfile, isAdmin, selectedSector]);
+  }, [transactions, items, reportRange, reportSectorFilter, allRequestItems, requests, userProfile, hasFullView, selectedSector]);
 
   const categoryDistribution = useMemo(() => {
     const map: Record<string, { productNames: Set<string>; totalQty: number; value: number }> = {};
@@ -6248,7 +6620,7 @@ export default function App() {
   const pendingRequestsCount = requests.filter(r => 
     !r.deletedAt && 
     (r.status === 'PENDENTE' || r.status === 'EM_SEPARACAO' || r.status === 'DEVOLUCAO_PENDENTE') &&
-    (isAdmin ? true : r.sector === selectedSector)
+    (hasFullView ? true : r.sector === selectedSector)
   ).length;
 
   const groupedArray: ItemGroup[] = (Object.values(groupedItems) as ItemGroup[])
@@ -6336,7 +6708,7 @@ export default function App() {
             <div className="flex flex-col min-w-0">
               <h1 className="font-black text-2xl tracking-tight text-slate-900 leading-none">CEO</h1>
               <span className="text-[10px] font-black text-blue-700 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md uppercase tracking-widest leading-none block w-fit mt-1">
-                Almoxarifado
+                {isDirector ? 'Direção • Consulta' : 'Almoxarifado'}
               </span>
             </div>
           </div>
@@ -6351,7 +6723,7 @@ export default function App() {
         <nav className="flex flex-col gap-1.5 overflow-y-auto pr-0.5">
           {userProfile && (
             <>
-              {(isAdmin || userProfile.role === 'ADMIN') ? (
+              {(hasFullView || userProfile.role === 'ADMIN') ? (
                 <>
                   <button 
                     onClick={() => { setActiveTab('dashboard'); setIsMobileMenuOpen(false); }}
@@ -6599,7 +6971,7 @@ export default function App() {
                   <p className="text-[#78716C]">
                     {new Date().toLocaleDateString('pt-BR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
                   </p>
-                  {isAdmin && (
+                  {hasFullView && (
                     <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-[#E7E5E4]">
                       <Package size={14} className="text-[#A8A29E]" />
                       <select 
@@ -6637,7 +7009,7 @@ export default function App() {
                       onChange={e => setReportRange({...reportRange, end: e.target.value})}
                     />
                   </div>
-                  {isAdmin && (
+                  {hasFullView && (
                     <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-2xl border border-slate-200/90 shadow-sm hover:border-blue-300 transition-all">
                       <Filter size={15} className="text-blue-600" />
                       <select 
@@ -6652,7 +7024,7 @@ export default function App() {
                       </select>
                     </div>
                   )}
-                  {isAdmin && (
+                  {hasFullView && (
                     <button 
                       onClick={handleExportExcel}
                       className="flex items-center gap-2 bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-4 py-2 rounded-2xl text-xs font-extrabold hover:from-emerald-700 hover:to-teal-800 transition-all shadow-md shadow-emerald-600/20"
@@ -6660,7 +7032,7 @@ export default function App() {
                       <Download size={15} /> Exportar Excel
                     </button>
                   )}
-                  {!isAdmin && (
+                  {!hasFullView && (
                     <button 
                       onClick={handleExportMaterialsCatalogPDF}
                       className="flex items-center gap-2 bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 text-white px-4 py-2 rounded-2xl text-xs font-extrabold hover:from-blue-800 hover:to-indigo-950 transition-all shadow-md shadow-blue-600/20"
@@ -6712,17 +7084,19 @@ export default function App() {
                     >
                       <div className="p-4 border-b border-[#E7E5E4] flex justify-between items-center bg-[#FAFAF9]">
                         <h3 className="font-black text-sm">Notificações</h3>
-                        <button 
-                          onClick={async () => {
-                            const unreadSystem = notifications.filter(n => !n.read && n.userId !== 'ADMIN_GROUP');
-                            for (const n of unreadSystem) {
-                              await updateDoc(doc(db, 'notifications', n.id), { read: true });
-                            }
-                          }}
-                          className="text-[10px] font-bold text-blue-600 hover:underline uppercase tracking-wider"
-                        >
-                          Limpar Lidas
-                        </button>
+                        {!isDirector && (
+                          <button 
+                            onClick={async () => {
+                              const unreadSystem = notifications.filter(n => !n.read && n.userId !== 'ADMIN_GROUP');
+                              for (const n of unreadSystem) {
+                                await updateDoc(doc(db, 'notifications', n.id), { read: true });
+                              }
+                            }}
+                            className="text-[10px] font-bold text-blue-600 hover:underline uppercase tracking-wider"
+                          >
+                            Limpar Lidas
+                          </button>
+                        )}
                       </div>
                       <div className="max-h-[400px] overflow-y-auto">
                         {notifications.length === 0 ? (
@@ -6748,20 +7122,22 @@ export default function App() {
                                       <span className="text-[9px] text-[#A8A29E] font-medium">
                                         {new Date(n.date).toLocaleDateString('pt-BR')} {new Date(n.date).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                                       </span>
-                                      {n.type === 'STOCK_ZERO' ? (
-                                        <button 
-                                          onClick={() => setShowStockConfirm({ show: true, notificationId: n.id, itemName: n.itemName })}
-                                          className="text-[10px] font-bold text-rose-600 bg-rose-100 px-2 py-1 rounded-lg hover:bg-rose-200 transition-all border border-rose-200"
-                                        >
-                                          Confirmar Ciência
-                                        </button>
-                                      ) : (
-                                        <button 
-                                          onClick={() => updateDoc(doc(db, 'notifications', n.id), { read: true })}
-                                          className="text-[10px] font-bold text-blue-600 hover:bg-blue-50 px-2 py-1 rounded-lg transition-all"
-                                        >
-                                          Marcar como lida
-                                        </button>
+                                      {!isDirector && (
+                                        n.type === 'STOCK_ZERO' ? (
+                                          <button 
+                                            onClick={() => setShowStockConfirm({ show: true, notificationId: n.id, itemName: n.itemName })}
+                                            className="text-[10px] font-bold text-rose-600 bg-rose-100 px-2 py-1 rounded-lg hover:bg-rose-200 transition-all border border-rose-200"
+                                          >
+                                            Confirmar Ciência
+                                          </button>
+                                        ) : (
+                                          <button 
+                                            onClick={() => updateDoc(doc(db, 'notifications', n.id), { read: true })}
+                                            className="text-[10px] font-bold text-blue-600 hover:bg-blue-50 px-2 py-1 rounded-lg transition-all"
+                                          >
+                                            Marcar como lida
+                                          </button>
+                                        )
                                       )}
                                     </div>
                                   </div>
@@ -6834,21 +7210,37 @@ export default function App() {
                     <option value="donation">Doação</option>
                   </select>
                 </div>
-                {isAdmin && (
-                  <div className="flex gap-2">
-                    <button 
-                      onClick={() => {
-                        setCategoryModalMaterial('');
-                        setCategoryModalNewCategory('');
-                        setCustomModalCategory('');
-                        setShowChangeCategoryModal(true);
-                      }}
-                      className="px-3 py-2 bg-indigo-50 border border-indigo-200/90 rounded-2xl text-indigo-700 hover:text-indigo-800 hover:border-indigo-300 hover:bg-indigo-100 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
-                      title="Alterar Categoria do Material / Insumo"
-                    >
-                      <Tag size={15} className="text-indigo-600" />
-                      <span className="hidden sm:inline">Alterar Categoria</span>
-                    </button>
+                {hasFullView && (
+                  <div className="flex flex-wrap gap-2">
+                    {isAlmoxarifado && (
+                      <>
+                        <button 
+                          onClick={() => {
+                            setNewManagedCategoryName('');
+                            setEditingManagedCategory(null);
+                            setShowManageCategoriesModal(true);
+                          }}
+                          className="px-3 py-2 bg-emerald-50 border border-emerald-200/90 rounded-2xl text-emerald-700 hover:text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
+                          title="Cadastrar e Editar Categorias de Materiais"
+                        >
+                          <Plus size={15} className="text-emerald-600" />
+                          <span className="hidden sm:inline">Gerenciar Categorias</span>
+                        </button>
+                        <button 
+                          onClick={() => {
+                            setCategoryModalMaterial('');
+                            setCategoryModalNewCategory('');
+                            setCustomModalCategory('');
+                            setShowChangeCategoryModal(true);
+                          }}
+                          className="px-3 py-2 bg-indigo-50 border border-indigo-200/90 rounded-2xl text-indigo-700 hover:text-indigo-800 hover:border-indigo-300 hover:bg-indigo-100 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
+                          title="Alterar Categoria do Material / Insumo"
+                        >
+                          <Tag size={15} className="text-indigo-600" />
+                          <span className="hidden sm:inline">Alterar Categoria</span>
+                        </button>
+                      </>
+                    )}
                     <button 
                       onClick={handleExportLowStockPDF}
                       className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-2xl text-amber-700 hover:text-amber-800 hover:border-amber-300 hover:bg-amber-100 transition-all shadow-sm flex items-center gap-1.5 text-xs font-bold"
@@ -6875,7 +7267,7 @@ export default function App() {
                 )}
               </div>
             )}
-            {activeTab === 'dashboard' && (isAdmin || selectedSector === 'Farmácia') && (
+            {activeTab === 'dashboard' && canMutateStock && (
               <>
                 <button 
                   onClick={() => setShowAddModal(true)}
@@ -6926,7 +7318,7 @@ export default function App() {
                 </div>
 
                 {/* Card 2: Patrimônio */}
-                {(isAdmin || selectedSector === 'Farmácia') && (
+                {(hasFullView || selectedSector === 'Farmácia') && (
                   <div className="bg-white rounded-xl border border-indigo-100/80 shadow-xs hover:shadow-sm hover:border-indigo-200 transition-all duration-200 overflow-hidden group relative">
                     <div className="h-1 w-full bg-gradient-to-r from-indigo-600 to-blue-600" />
                     <div className="p-3.5">
@@ -7179,12 +7571,14 @@ export default function App() {
                             </p>
                           </div>
                         </div>
-                        <button 
-                          onClick={() => setShowTransactionModal({ show: true, type: 'exit', item })}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 transition-all shadow-sm shrink-0 ml-2"
-                        >
-                          Retirar
-                        </button>
+                        {canMutateStock && (
+                          <button 
+                            onClick={() => setShowTransactionModal({ show: true, type: 'exit', item })}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-700 transition-all shadow-sm shrink-0 ml-2"
+                          >
+                            Retirar
+                          </button>
+                        )}
                       </div>
                     ))}
 
@@ -7205,12 +7599,14 @@ export default function App() {
                             </p>
                           </div>
                         </div>
-                        <button 
-                          onClick={() => setShowTransactionModal({ show: true, type: 'entry', item: group.batches[0] })}
-                          className="bg-gradient-to-r from-amber-600 to-amber-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold hover:from-amber-700 hover:to-amber-800 transition-all shadow-sm shrink-0 ml-2"
-                        >
-                          Repor
-                        </button>
+                        {canMutateStock && (
+                          <button 
+                            onClick={() => setShowTransactionModal({ show: true, type: 'entry', item: group.batches[0] })}
+                            className="bg-gradient-to-r from-amber-600 to-amber-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold hover:from-amber-700 hover:to-amber-800 transition-all shadow-sm shrink-0 ml-2"
+                          >
+                            Repor
+                          </button>
+                        )}
                       </div>
                     ))}
 
@@ -7231,12 +7627,14 @@ export default function App() {
                             </p>
                           </div>
                         </div>
-                        <button 
-                          onClick={() => setShowTransactionModal({ show: true, type: 'exit', item })}
-                          className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-900 transition-all shadow-sm shrink-0 ml-2"
-                        >
-                          Retirar
-                        </button>
+                        {canMutateStock && (
+                          <button 
+                            onClick={() => setShowTransactionModal({ show: true, type: 'exit', item })}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-900 transition-all shadow-sm shrink-0 ml-2"
+                          >
+                            Retirar
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -7437,7 +7835,7 @@ export default function App() {
                             )}
                           </div>
                         </div>
-                        {isAdmin && !t.deletedAt && (
+                        {canMutateStock && !t.deletedAt && (
                           <button 
                             onClick={() => {
                               setDeletionReason('');
@@ -7467,7 +7865,7 @@ export default function App() {
               className="space-y-4"
             >
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-3xl border border-blue-100/80 shadow-sm">
-                {isAdmin ? (
+                {hasFullView ? (
                   <div className="flex items-center gap-2 bg-slate-100/80 p-1.5 rounded-2xl border border-slate-200/80">
                     <button 
                       onClick={() => setInventoryLocation('Almoxarifado')}
@@ -7505,7 +7903,7 @@ export default function App() {
                 )}
 
                 <div className="flex items-center gap-3">
-                  {inventoryLocation === 'Farmácia' && (
+                  {inventoryLocation === 'Farmácia' && !isDirector && (
                     <button 
                       onClick={() => setActiveTab('new-request')}
                       className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-xs rounded-2xl shadow-md hover:shadow-lg transition-all flex items-center gap-2"
@@ -7526,9 +7924,9 @@ export default function App() {
                 <thead>
                   <tr className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white">
                     <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Item / Insumo</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Categoria {isAdmin && '/ Fornecedor'}</th>
-                    {isAdmin && <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Origem</th>}
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">{isAdmin ? 'Preço Un.' : '---'}</th>
+                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Categoria {hasFullView && '/ Fornecedor'}</th>
+                    {hasFullView && <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Origem</th>}
+                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">{hasFullView ? 'Preço Un.' : '---'}</th>
                     <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider text-center">Quantidade</th>
                     <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Mínimo</th>
                     <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider text-center">Duração</th>
@@ -7548,7 +7946,7 @@ export default function App() {
                             <div className={`p-1.5 rounded-lg bg-slate-100 text-slate-500 group-hover/row:bg-blue-100 group-hover/row:text-blue-700 transition-all ${expandedItems.has(group.name) ? 'rotate-90 bg-blue-100 text-blue-700' : ''}`}>
                               <ChevronRight size={16} />
                             </div>
-                            {isAdmin && editingMaterialName?.oldName === group.name ? (
+                            {isAlmoxarifado && editingMaterialName?.oldName === group.name ? (
                               <div className="flex flex-col gap-2 p-3 bg-slate-50 border border-slate-200 rounded-2xl shadow-sm" onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center gap-2">
                                   <input 
@@ -7636,7 +8034,7 @@ export default function App() {
                                       {type}
                                     </span>
                                   ))}
-                                  {isAdmin && (
+                                  {isAlmoxarifado && (
                                     <button 
                                       onClick={(e) => { e.stopPropagation(); setEditingMaterialName({ oldName: group.name, newName: group.name }); }}
                                       className="opacity-0 group-hover/name:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
@@ -7654,7 +8052,7 @@ export default function App() {
                           </div>
                         </td>
                         <td className="px-6 py-4.5" onClick={(e) => e.stopPropagation()}>
-                          {isAdmin && editingCategory?.name === group.name && !editingCategory?.itemId ? (
+                          {isAlmoxarifado && editingCategory?.name === group.name && !editingCategory?.itemId ? (
                             <div className="flex flex-col gap-1.5 bg-indigo-50/90 p-2.5 border border-indigo-200 rounded-2xl shadow-md min-w-[210px]">
                               <label className="text-[10px] font-black text-indigo-900 uppercase tracking-wider">Nova Categoria:</label>
                               <select 
@@ -7707,9 +8105,9 @@ export default function App() {
                             <div className="flex items-center gap-1.5 group/cat">
                               <div>
                                 <p className="text-xs font-bold text-slate-800">{group.category || '---'}</p>
-                                {isAdmin && <p className="text-[10px] font-medium text-slate-400 mt-0.5">{group.supplier || '---'}</p>}
+                                {hasFullView && <p className="text-[10px] font-medium text-slate-400 mt-0.5">{group.supplier || '---'}</p>}
                               </div>
-                              {isAdmin && (
+                              {isAlmoxarifado && (
                                 <button 
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -7726,7 +8124,7 @@ export default function App() {
                           )}
                         </td>
                         <td className="px-6 py-4.5">
-                          {isAdmin ? (
+                          {hasFullView ? (
                             (() => {
                               const origins = new Set(group.batches.map(b => b.origin));
                               if (origins.size === 1) {
@@ -7827,14 +8225,14 @@ export default function App() {
                             {item.description && <p className="text-[10px] text-slate-400 italic mt-0.5">{item.description}</p>}
                           </td>
                           <td className="px-6 py-3.5">
-                            {isAdmin ? (
+                            {hasFullView ? (
                               <p className="text-xs text-slate-600 font-medium">{item.supplier || '---'}</p>
                             ) : (
                               <p className="text-xs text-slate-400">---</p>
                             )}
                           </td>
                           <td className="px-6 py-3.5">
-                            {isAdmin ? (
+                            {hasFullView ? (
                               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${item.origin === 'contract' ? 'bg-blue-100 text-blue-800' : item.origin === 'donation' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'}`}>
                                 {item.origin === 'contract' ? 'Contrato' : item.origin === 'donation' ? 'Doação' : 'Extra'}
                               </span>
@@ -7843,8 +8241,8 @@ export default function App() {
                             )}
                           </td>
                           <td className="px-6 py-3.5 text-xs text-slate-700 font-medium">
-                            {isAdmin ? (
-                              editingPrice?.id === item.id ? (
+                            {hasFullView ? (
+                              isAlmoxarifado && editingPrice?.id === item.id ? (
                                 <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                                   <input 
                                     type="number" 
@@ -7872,13 +8270,15 @@ export default function App() {
                               ) : (
                                 <div className="flex items-center gap-2 group/price">
                                   <span className="font-bold text-slate-900">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.unit_price)}</span>
-                                  <button 
-                                    onClick={(e) => { e.stopPropagation(); setEditingPrice({ id: item.id, price: item.unit_price }); }}
-                                    className="opacity-0 group-hover/price:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
-                                    title="Editar Preço"
-                                  >
-                                    <Edit2 size={12} />
-                                  </button>
+                                  {isAlmoxarifado && (
+                                    <button 
+                                      onClick={(e) => { e.stopPropagation(); setEditingPrice({ id: item.id, price: item.unit_price }); }}
+                                      className="opacity-0 group-hover/price:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
+                                      title="Editar Preço"
+                                    >
+                                      <Edit2 size={12} />
+                                    </button>
+                                  )}
                                 </div>
                               )
                             ) : (
@@ -7886,7 +8286,7 @@ export default function App() {
                             )}
                           </td>
                           <td className="px-6 py-3.5 text-center">
-                            {isAdmin ? (
+                            {isAlmoxarifado ? (
                               editingQuantity?.id === item.id ? (
                                 <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
                                   <input 
@@ -7946,21 +8346,25 @@ export default function App() {
                           </td>
                           <td className="px-6 py-3.5 text-xs text-slate-300">---</td>
                           <td className="px-6 py-3.5 text-right space-x-1.5">
-                            <button 
-                              onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'entry', item }); }}
-                              className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-all border border-emerald-200/60"
-                              title="Adicionar Entrada"
-                            >
-                              <Plus size={15} />
-                            </button>
-                            <button 
-                              onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'exit', item }); }}
-                              className="p-1.5 text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-all border border-blue-200/60"
-                              title="Registrar Saída"
-                            >
-                              <ArrowUpRight size={15} />
-                            </button>
-                            {isAdmin && (
+                            {canMutateStock && (
+                              <>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'entry', item }); }}
+                                  className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-all border border-emerald-200/60"
+                                  title="Adicionar Entrada"
+                                >
+                                  <Plus size={15} />
+                                </button>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'exit', item }); }}
+                                  className="p-1.5 text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-all border border-blue-200/60"
+                                  title="Registrar Saída"
+                                >
+                                  <ArrowUpRight size={15} />
+                                </button>
+                              </>
+                            )}
+                            {isAlmoxarifado && (
                               <button 
                                 onClick={(e) => { e.stopPropagation(); handleDeleteItem(item.id); }}
                                 className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-all border border-rose-200/60"
@@ -8014,7 +8418,7 @@ export default function App() {
                 <div className="flex flex-wrap justify-between items-center gap-3">
                   <div className="flex items-center gap-4">
                     <h3 className="text-lg font-bold text-[#1C1917]">Histórico de Movimentações</h3>
-                    {isAdmin && (
+                    {hasFullView && (
                       <div className="flex items-center gap-2 bg-[#F5F5F4] p-1 rounded-2xl border border-[#E7E5E4]">
                         <button 
                           onClick={() => setInventoryLocation('Almoxarifado')}
@@ -8032,7 +8436,7 @@ export default function App() {
                     )}
                   </div>
                   <div className="flex gap-2">
-                    {showDeletedHistory && transactions.filter(t => !!t.deletedAt).length > 0 && (
+                    {isAlmoxarifado && showDeletedHistory && transactions.filter(t => !!t.deletedAt).length > 0 && (
                       <button 
                         onClick={handleRecoverAllTransactions}
                         className="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-all flex items-center gap-2 shadow-sm"
@@ -8162,8 +8566,8 @@ export default function App() {
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Setor</th>
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right">Responsável</th>
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right">Qtd</th>
-                    {isAdmin && <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right whitespace-nowrap">Val. Unit</th>}
-                    {isAdmin && <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right whitespace-nowrap">Total</th>}
+                    {hasFullView && <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right whitespace-nowrap">Val. Unit</th>}
+                    {hasFullView && <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right whitespace-nowrap">Total</th>}
                     <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider text-right">Ações</th>
                     </tr>
                   </thead>
@@ -8253,7 +8657,7 @@ export default function App() {
                         <td className="px-6 py-5 text-right font-bold text-lg">
                           {t.quantity}
                         </td>
-                        {isAdmin && (
+                        {hasFullView && (
                           <td className="px-6 py-5 text-right text-xs font-medium text-[#78716C]">
                             {(() => {
                               const item = items.find(i => i.id === t.item_id);
@@ -8262,7 +8666,7 @@ export default function App() {
                             })()}
                           </td>
                         )}
-                        {isAdmin && (
+                        {hasFullView && (
                           <td className="px-6 py-5 text-right text-sm font-black text-[#1C1917]">
                             {(() => {
                               const item = items.find(i => i.id === t.item_id);
@@ -8331,26 +8735,28 @@ export default function App() {
                                 {t.exitReason === 'doacao' ? <FileText size={18} /> : <Printer size={18} />}
                               </button>
                             )}
-                            {t.deletedAt ? (
-                              <button 
-                                onClick={() => handleRecoverTransaction(t.id)}
-                                className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
-                                title="Recuperar Movimentação"
-                              >
-                                <RotateCcw size={18} />
-                              </button>
-                            ) : (
-                              <button 
-                                onClick={() => {
-                                  setDeletionReason('');
-                                  setShowDeleteModal({ show: true, transactionId: t.id });
-                                }}
-                                className="px-2.5 py-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all flex items-center gap-1 text-xs font-bold"
-                                title={t.type === 'exit' ? "Cancelar Saída e Devolver ao Estoque" : "Cancelar Entrada e Descontar do Estoque"}
-                              >
-                                <RotateCcw size={15} />
-                                <span>Estornar</span>
-                              </button>
+                            {canMutateStock && (
+                              t.deletedAt ? (
+                                <button 
+                                  onClick={() => handleRecoverTransaction(t.id)}
+                                  className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
+                                  title="Recuperar Movimentação"
+                                >
+                                  <RotateCcw size={18} />
+                                </button>
+                              ) : (
+                                <button 
+                                  onClick={() => {
+                                    setDeletionReason('');
+                                    setShowDeleteModal({ show: true, transactionId: t.id });
+                                  }}
+                                  className="px-2.5 py-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-all flex items-center gap-1 text-xs font-bold"
+                                  title={t.type === 'exit' ? "Cancelar Saída e Devolver ao Estoque" : "Cancelar Entrada e Descontar do Estoque"}
+                                >
+                                  <RotateCcw size={15} />
+                                  <span>Estornar</span>
+                                </button>
+                              )
                             )}
                           </div>
                         </td>
@@ -8476,7 +8882,7 @@ export default function App() {
                 <div className="space-y-8">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Print Requests Section - Only for Admin */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all duration-300 relative overflow-hidden group">
                     <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 to-indigo-600 absolute top-0 left-0" />
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pt-2">
@@ -8523,7 +8929,7 @@ export default function App() {
                 )}
 
                 {/* PCA Report Section */}
-                {selectedSector === 'Almoxarifado' && (
+                {hasFullView && (
                   <div className="bg-white p-6 rounded-3xl border border-emerald-100/80 shadow-sm hover:shadow-md transition-all duration-300 relative overflow-hidden group">
                     <div className="h-1.5 w-full bg-gradient-to-r from-emerald-600 to-teal-600 absolute top-0 left-0" />
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pt-2">
@@ -8566,7 +8972,7 @@ export default function App() {
                             className="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500/20 font-bold text-xs text-slate-800 cursor-pointer"
                           >
                             <option value="all">Todas</option>
-                            {Object.keys(CATEGORY_COLORS).sort().map(cat => (
+                            {categories.map(cat => (
                               <option key={cat} value={cat}>{cat}</option>
                             ))}
                           </select>
@@ -8583,7 +8989,7 @@ export default function App() {
                 )}
 
                 {/* Materials Catalog Section - For Leaders */}
-                {!isAdmin && (
+                {!hasFullView && (
                   <div className="bg-white p-6 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all duration-300 relative overflow-hidden group lg:col-span-2">
                     <div className="h-1.5 w-full bg-gradient-to-r from-blue-600 to-cyan-500 absolute top-0 left-0" />
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pt-2">
@@ -8609,7 +9015,7 @@ export default function App() {
 
               {/* KPI Stats Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                {isAdmin ? (
+                {hasFullView ? (
                   <>
                     {/* Card 1: Entradas */}
                     <div className="bg-white rounded-2xl border border-emerald-100/80 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all duration-300 overflow-hidden group relative">
@@ -8749,7 +9155,7 @@ export default function App() {
                 <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all">
                   <div className="flex items-center justify-between mb-6">
                     <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
-                      <Activity size={18} className="text-blue-600" /> Movimentação {isAdmin ? 'Geral' : 'do Setor'}
+                      <Activity size={18} className="text-blue-600" /> Movimentação {hasFullView ? 'Geral' : 'do Setor'}
                     </h4>
                     <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg uppercase tracking-wider">Fluxo Diário</span>
                   </div>
@@ -8772,8 +9178,8 @@ export default function App() {
                         <Tooltip 
                           contentStyle={{ borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.08)', fontWeight: 'bold' }}
                         />
-                        {isAdmin && <Area type="monotone" dataKey="entries" name="Entradas" stroke="#10b981" fillOpacity={1} fill="url(#colorEntries)" strokeWidth={3} />}
-                        <Area type="monotone" dataKey="exits" name={isAdmin ? "Saídas" : "Consumo"} stroke="#f43f5e" fillOpacity={1} fill="url(#colorExits)" strokeWidth={3} />
+                        {hasFullView && <Area type="monotone" dataKey="entries" name="Entradas" stroke="#10b981" fillOpacity={1} fill="url(#colorEntries)" strokeWidth={3} />}
+                        <Area type="monotone" dataKey="exits" name={hasFullView ? "Saídas" : "Consumo"} stroke="#f43f5e" fillOpacity={1} fill="url(#colorExits)" strokeWidth={3} />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -8814,7 +9220,7 @@ export default function App() {
                 </div>
 
                 {/* Top Consumed Items - Only for Admin */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all lg:col-span-2">
                     <div className="flex items-center justify-between mb-6">
                       <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -8840,7 +9246,7 @@ export default function App() {
                 )}
 
                 {/* Only for Admin Charts */}
-                {isAdmin && (
+                {hasFullView && (
                   <>
                     {/* Stock Value by Category */}
                     <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all">
@@ -8915,7 +9321,7 @@ export default function App() {
                 )}
 
                 {/* Exits by Sector - Only for Admin */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all">
                     <div className="flex items-center justify-between mb-6">
                       <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -8964,7 +9370,7 @@ export default function App() {
                       <span className="text-[10px] font-black text-amber-700 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-lg uppercase tracking-wider">
                         {reportData.totalReturnsCount} {reportData.totalReturnsCount === 1 ? 'Item Devolvido' : 'Itens Devolvidos'}
                       </span>
-                      {isAdmin && reportData.totalReturnsValue > 0 && (
+                      {hasFullView && reportData.totalReturnsValue > 0 && (
                         <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-lg uppercase tracking-wider">
                           {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(reportData.totalReturnsValue)}
                         </span>
@@ -9004,7 +9410,7 @@ export default function App() {
                 </div>
 
                 {/* Value by Supplier */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all">
                     <div className="flex items-center justify-between mb-6">
                       <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -9039,7 +9445,7 @@ export default function App() {
                 )}
 
                 {/* Top Requested Items - Only for Admin */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all lg:col-span-2">
                     <div className="flex items-center justify-between mb-6">
                       <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -9066,7 +9472,7 @@ export default function App() {
                 )}
 
                 {/* Extra vs Contract Comparison */}
-                {isAdmin && (
+                {hasFullView && (
                   <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all lg:col-span-2">
                     <div className="flex items-center justify-between mb-6">
                       <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -9117,7 +9523,7 @@ export default function App() {
               </div>
 
               {/* Detailed Sector Breakdown - Visible for Admin and Sector Leaders */}
-              {(isAdmin || userProfile?.role === 'SETOR' || userProfile?.role === 'LÍDER') && (
+              {(hasFullView || userProfile?.role === 'SETOR' || userProfile?.role === 'LÍDER') && (
                 <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm lg:col-span-2">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 pb-6 border-b border-slate-100">
                     <div>
@@ -9126,11 +9532,11 @@ export default function App() {
                         Relatório Detalhado de Consumo por Item
                       </h4>
                       <p className="text-xs text-slate-500 font-medium">
-                        {isAdmin ? (reportSectorFilter === 'all' ? 'Todos os Setores' : `Setor: ${reportSectorFilter}`) : `Setor: ${selectedSector}`} • {format(parseISO(reportRange.start), 'dd/MM/yyyy')} a {format(parseISO(reportRange.end), 'dd/MM/yyyy')}
+                        {hasFullView ? (reportSectorFilter === 'all' ? 'Todos os Setores' : `Setor: ${reportSectorFilter}`) : `Setor: ${selectedSector}`} • {format(parseISO(reportRange.start), 'dd/MM/yyyy')} a {format(parseISO(reportRange.end), 'dd/MM/yyyy')}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                      {isAdmin && (
+                      {hasFullView && (
                         <div className="text-right mr-2 hidden sm:block">
                           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Total de Saídas</p>
                           <p className="text-xl font-black text-rose-600">
@@ -9139,7 +9545,7 @@ export default function App() {
                         </div>
                       )}
                       <div className="flex flex-wrap gap-2">
-                        {isAdmin && (
+                        {hasFullView && (
                           <button 
                             onClick={() => {
                               setSelectedRoomCategories([...categories]);
@@ -9167,18 +9573,18 @@ export default function App() {
                           <th className="py-3.5 px-5 font-black text-xs text-slate-500 uppercase tracking-wider">Setor / Item</th>
                           <th className="py-3.5 px-4 font-black text-xs text-slate-500 uppercase tracking-wider">Categoria</th>
                           <th className="py-3.5 px-4 font-black text-xs text-slate-500 uppercase tracking-wider text-center">Quantidade</th>
-                          {isAdmin && <th className="py-3.5 px-5 font-black text-xs text-slate-500 uppercase tracking-wider text-right">Valor Total</th>}
+                          {hasFullView && <th className="py-3.5 px-5 font-black text-xs text-slate-500 uppercase tracking-wider text-right">Valor Total</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {reportData.consumptionBySector.map((sectorGroup, idx) => (
                           <React.Fragment key={idx}>
                             <tr className="bg-blue-50/40 border-y border-blue-100/60">
-                              <td className="py-2.5 px-5 font-black text-[11px] uppercase tracking-wider text-blue-900 flex items-center gap-2" colSpan={isAdmin ? 3 : 3}>
+                              <td className="py-2.5 px-5 font-black text-[11px] uppercase tracking-wider text-blue-900 flex items-center gap-2" colSpan={hasFullView ? 3 : 3}>
                                 <span className="w-2 h-2 rounded-full bg-blue-600"></span>
                                 {sectorGroup.sector}
                               </td>
-                              {isAdmin && (
+                              {hasFullView && (
                                 <td className="py-2.5 px-5 text-right font-black text-blue-950 text-xs">
                                   {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(sectorGroup.totalValue)}
                                 </td>
@@ -9202,7 +9608,7 @@ export default function App() {
                                     {item.quantity}
                                   </span>
                                 </td>
-                                {isAdmin && (
+                                {hasFullView && (
                                   <td className="py-3.5 px-5 text-right font-bold text-slate-600 text-sm">
                                     {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.value)}
                                   </td>
@@ -9213,7 +9619,7 @@ export default function App() {
                         ))}
                         {reportData.consumptionBySector.length === 0 && (
                           <tr>
-                            <td colSpan={isAdmin ? 4 : 3} className="py-12 text-center text-slate-400 font-medium italic">
+                            <td colSpan={hasFullView ? 4 : 3} className="py-12 text-center text-slate-400 font-medium italic">
                               Nenhuma saída registrada para este período ou setor selecionado.
                             </td>
                           </tr>
@@ -9315,17 +9721,11 @@ export default function App() {
                           }}
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs text-slate-800 focus:ring-2 focus:ring-blue-500/20"
                         >
-                          <option value="Material Médico-Hospitalar">Material Médico-Hospitalar</option>
-                          <option value="Medicamentos">Medicamentos</option>
-                          <option value="Alimentício">Alimentício</option>
-                          <option value="Expediente">Expediente / Papelaria</option>
-                          <option value="Higiene e Limpeza">Higiene e Limpeza</option>
-                          <option value="Odontológico">Odontológico</option>
-                          <option value="Radiológico">Radiológico</option>
-                          <option value="EPI e Segurança">EPI e Segurança</option>
-                          <option value="Informática">Informática / TI</option>
-                          <option value="Copa & Cozinha">Copa & Cozinha</option>
-                          <option value="Manutenção">Manutenção</option>
+                          {categories.map(cat => (
+                            <option key={`q-cat-${cat}`} value={cat}>
+                              {cat === 'Expediente' ? 'Expediente / Papelaria' : cat === 'Informática' ? 'Informática / TI' : cat}
+                            </option>
+                          ))}
                           <option value="Todos">Todos os Materiais (Total Geral)</option>
                         </select>
                       </div>
@@ -9584,60 +9984,71 @@ export default function App() {
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                       {/* Upload Zone */}
                       <div className="lg:col-span-5 space-y-4">
-                        <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider">
-                          Selecione ou Arraste o Arquivo de Imagem
-                        </label>
-                        
-                        <div className="relative group cursor-pointer">
-                          <input 
-                            type="file" 
-                            accept="image/*" 
-                            className="absolute inset-0 w-full h-full opacity-0 z-20 cursor-pointer"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) handleLetterheadUpload(file);
-                            }}
-                          />
-                          <div className={`p-8 rounded-2xl border-2 border-dashed transition-all text-center flex flex-col items-center justify-center gap-3 ${
-                            letterheadImage 
-                              ? 'border-blue-300 bg-blue-50/40 hover:bg-blue-50/80' 
-                              : 'border-slate-300 bg-slate-50 hover:border-blue-400 hover:bg-slate-100/80'
-                          }`}>
-                            <div className={`p-4 rounded-2xl shadow-sm ${letterheadImage ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}>
-                              <Upload size={28} />
+                        {isAlmoxarifado ? (
+                          <>
+                            <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                              Selecione ou Arraste o Arquivo de Imagem
+                            </label>
+                            
+                            <div className="relative group cursor-pointer">
+                              <input 
+                                type="file" 
+                                accept="image/*" 
+                                className="absolute inset-0 w-full h-full opacity-0 z-20 cursor-pointer"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) handleLetterheadUpload(file);
+                                }}
+                              />
+                              <div className={`p-8 rounded-2xl border-2 border-dashed transition-all text-center flex flex-col items-center justify-center gap-3 ${
+                                letterheadImage 
+                                  ? 'border-blue-300 bg-blue-50/40 hover:bg-blue-50/80' 
+                                  : 'border-slate-300 bg-slate-50 hover:border-blue-400 hover:bg-slate-100/80'
+                              }`}>
+                                <div className={`p-4 rounded-2xl shadow-sm ${letterheadImage ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}>
+                                  <Upload size={28} />
+                                </div>
+                                <div>
+                                  <p className="font-extrabold text-sm text-slate-900">
+                                    {letterheadImage ? 'Clique para Substituir a Imagem' : 'Clique ou arraste o Papel Timbrado'}
+                                  </p>
+                                  <p className="text-xs text-slate-500 font-medium mt-1">
+                                    Formatos recomendados: PNG, JPG ou WEBP (Max: 5MB)
+                                  </p>
+                                </div>
+                                <span className="mt-2 px-4 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold shadow-xs group-hover:border-blue-400">
+                                  {letterheadImage ? 'Escolher Novo Arquivo' : 'Selecionar do Computador'}
+                                </span>
+                              </div>
                             </div>
-                            <div>
-                              <p className="font-extrabold text-sm text-slate-900">
-                                {letterheadImage ? 'Clique para Substituir a Imagem' : 'Clique ou arraste o Papel Timbrado'}
-                              </p>
-                              <p className="text-xs text-slate-500 font-medium mt-1">
-                                Formatos recomendados: PNG, JPG ou WEBP (Max: 5MB)
-                              </p>
-                            </div>
-                            <span className="mt-2 px-4 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold shadow-xs group-hover:border-blue-400">
-                              {letterheadImage ? 'Escolher Novo Arquivo' : 'Selecionar do Computador'}
-                            </span>
-                          </div>
-                        </div>
 
-                        {letterheadImage && (
-                          <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-200/80">
-                            <div className="flex items-center gap-3">
-                              <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
-                                <CheckCircle size={18} />
+                            {letterheadImage && (
+                              <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-200/80">
+                                <div className="flex items-center gap-3">
+                                  <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+                                    <CheckCircle size={18} />
+                                  </div>
+                                  <div>
+                                    <p className="text-xs font-extrabold text-slate-900">Papel Timbrado Armazenado</p>
+                                    <p className="text-[10px] text-slate-500 font-medium">Sincronizado e pronto para emissão</p>
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={handleRemoveLetterhead}
+                                  className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-extrabold transition-colors flex items-center gap-1.5"
+                                  title="Remover papel timbrado"
+                                >
+                                  <Trash2 size={14} /> Remover
+                                </button>
                               </div>
-                              <div>
-                                <p className="text-xs font-extrabold text-slate-900">Papel Timbrado Armazenado</p>
-                                <p className="text-[10px] text-slate-500 font-medium">Sincronizado e pronto para emissão</p>
-                              </div>
-                            </div>
-                            <button
-                              onClick={handleRemoveLetterhead}
-                              className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-extrabold transition-colors flex items-center gap-1.5"
-                              title="Remover papel timbrado"
-                            >
-                              <Trash2 size={14} /> Remover
-                            </button>
+                            )}
+                          </>
+                        ) : (
+                          <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
+                            <p className="text-xs font-black text-slate-800 uppercase tracking-wider">Modo de Consulta</p>
+                            <p className="text-xs text-slate-600 font-medium leading-relaxed">
+                              O papel timbrado institucional está disponível para visualização e emissão de PDFs. Alterações ou remoção são restritas ao perfil do Almoxarifado.
+                            </p>
                           </div>
                         )}
 
@@ -9721,7 +10132,7 @@ export default function App() {
             </motion.div>
           )}
 
-          {activeTab === 'users' && isAdmin && (
+          {activeTab === 'users' && hasFullView && (
             <motion.div 
               key="users"
               initial={{ opacity: 0, x: 20 }}
@@ -9731,15 +10142,17 @@ export default function App() {
             >
               <div className="flex justify-between items-center">
                 <h3 className="text-2xl font-black">Gerenciamento de Usuários</h3>
-                <button 
-                  onClick={() => setIsRegistering(true)}
-                  className="bg-[#1C1917] text-white px-6 py-3 rounded-2xl font-bold flex items-center gap-2 hover:bg-[#292524] transition-all shadow-lg"
-                >
-                  <Plus size={20} /> Novo Usuário
-                </button>
+                {isAlmoxarifado && (
+                  <button 
+                    onClick={() => setIsRegistering(true)}
+                    className="bg-[#1C1917] text-white px-6 py-3 rounded-2xl font-bold flex items-center gap-2 hover:bg-[#292524] transition-all shadow-lg"
+                  >
+                    <Plus size={20} /> Novo Usuário
+                  </button>
+                )}
               </div>
 
-              {isRegistering && (
+              {isAlmoxarifado && isRegistering && (
                 <div className="bg-white p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm max-w-2xl">
                   <div className="flex justify-between items-center mb-6">
                     <h4 className="text-lg font-bold">Cadastrar Novo Usuário</h4>
@@ -9760,6 +10173,19 @@ export default function App() {
                           onChange={e => setAuthName(e.target.value)}
                         />
                       </div>
+                      <div>
+                        <label className="block text-[10px] font-black text-[#A8A29E] uppercase tracking-widest mb-1.5 ml-1">Perfil de Acesso</label>
+                        <select
+                          className="w-full px-4 py-3 bg-[#F5F5F4] border-none rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold text-sm"
+                          value={authRole}
+                          onChange={e => setAuthRole(e.target.value as 'SETOR' | 'LÍDER' | 'DIRECAO' | 'ADMIN')}
+                        >
+                          <option value="SETOR">Setor (Solicitante)</option>
+                          <option value="LÍDER">Líder de Setor</option>
+                          <option value="DIRECAO">Direção (Consulta Gerencial)</option>
+                          <option value="ADMIN">Administrador / Almoxarifado</option>
+                        </select>
+                      </div>
                       <div className="md:col-span-2">
                         <label className="block text-[10px] font-black text-[#A8A29E] uppercase tracking-widest mb-2 ml-1">Setores Autorizados</label>
                         <div className="flex flex-wrap gap-2 p-2 bg-[#F5F5F4] rounded-2xl border border-[#E7E5E4]/50">
@@ -9773,7 +10199,11 @@ export default function App() {
                                   if (isSelected) {
                                     setAuthSectors(authSectors.filter(s => s !== sector));
                                   } else {
-                                    setAuthSectors([...authSectors, sector]);
+                                    const updated = [...authSectors, sector];
+                                    setAuthSectors(updated);
+                                    if (sector === 'Direção' && authRole === 'SETOR') {
+                                      setAuthRole('DIRECAO');
+                                    }
                                   }
                                 }}
                                 className={`px-3 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -9859,18 +10289,25 @@ export default function App() {
                           </div>
                         </td>
                         <td className="px-6 py-4">
-                          <span className={`text-[10px] font-black px-2 py-1 rounded-full uppercase tracking-widest ${u.role === 'ADMIN' ? 'bg-purple-100 text-purple-600' : 'bg-gray-100 text-gray-600'}`}>
-                            {u.role}
+                          <span className={`text-[10px] font-black px-2 py-1 rounded-full uppercase tracking-widest ${
+                            u.role === 'ADMIN' ? 'bg-purple-100 text-purple-600' :
+                            (u.role === 'DIRECAO' || u.sector === 'Direção') ? 'bg-sky-100 text-sky-700' :
+                            u.role === 'LÍDER' ? 'bg-amber-100 text-amber-700' :
+                            'bg-gray-100 text-gray-600'
+                          }`}>
+                            {u.role === 'DIRECAO' ? 'DIREÇÃO' : u.role}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          {u.email !== 'gerlianemagalhaes79@gmail.com' && (
+                          {isAlmoxarifado && u.email !== 'gerlianemagalhaes79@gmail.com' ? (
                             <button 
                               onClick={() => setShowUserDeleteConfirm({ show: true, user: u })}
                               className="text-rose-600 hover:bg-rose-50 p-2 rounded-lg transition-all"
                             >
                               <Trash2 size={18} />
                             </button>
+                          ) : (
+                            <span className="text-xs text-slate-300">---</span>
                           )}
                         </td>
                       </tr>
@@ -9921,20 +10358,24 @@ export default function App() {
                             {item.deletedBy || '---'}
                           </td>
                           <td className="px-6 py-4 text-right">
-                            <button 
-                              onClick={async () => {
-                                if (window.confirm('Deseja restaurar este item?')) {
-                                  await updateDoc(doc(db, 'items', item.id), { 
-                                    deletedAt: deleteField(),
-                                    deletedBy: deleteField()
-                                  });
-                                  setToast({ show: true, message: 'Item restaurado!', type: 'success' });
-                                }
-                              }}
-                              className="text-emerald-600 font-bold text-xs hover:underline"
-                            >
-                              Restaurar
-                            </button>
+                            {isAlmoxarifado ? (
+                              <button 
+                                onClick={async () => {
+                                  if (window.confirm('Deseja restaurar este item?')) {
+                                    await updateDoc(doc(db, 'items', item.id), { 
+                                      deletedAt: deleteField(),
+                                      deletedBy: deleteField()
+                                    });
+                                    setToast({ show: true, message: 'Item restaurado!', type: 'success' });
+                                  }
+                                }}
+                                className="text-emerald-600 font-bold text-xs hover:underline"
+                              >
+                                Restaurar
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">Somente leitura</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -9980,20 +10421,24 @@ export default function App() {
                             {req.deletedBy || '---'}
                           </td>
                           <td className="px-6 py-4 text-right">
-                            <button 
-                              onClick={async () => {
-                                if (window.confirm('Deseja restaurar esta solicitação?')) {
-                                  await updateDoc(doc(db, 'requests', req.id), { 
-                                    deletedAt: deleteField(),
-                                    deletedBy: deleteField()
-                                  });
-                                  setToast({ show: true, message: 'Solicitação restaurada!', type: 'success' });
-                                }
-                              }}
-                              className="text-emerald-600 font-bold text-xs hover:underline"
-                            >
-                              Restaurar
-                            </button>
+                            {isAlmoxarifado ? (
+                              <button 
+                                onClick={async () => {
+                                  if (window.confirm('Deseja restaurar esta solicitação?')) {
+                                    await updateDoc(doc(db, 'requests', req.id), { 
+                                      deletedAt: deleteField(),
+                                      deletedBy: deleteField()
+                                    });
+                                    setToast({ show: true, message: 'Solicitação restaurada!', type: 'success' });
+                                  }
+                                }}
+                                className="text-emerald-600 font-bold text-xs hover:underline"
+                              >
+                                Restaurar
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">Somente leitura</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -10035,19 +10480,23 @@ export default function App() {
                             {trans.deletedAt && new Date(trans.deletedAt).toLocaleString('pt-BR')}
                           </td>
                           <td className="px-6 py-4 text-right">
-                            <button 
-                              onClick={async () => {
-                                if (window.confirm('Deseja restaurar esta movimentação?')) {
-                                  await updateDoc(doc(db, 'transactions', trans.id), { 
-                                    deletedAt: deleteField()
-                                  });
-                                  setToast({ show: true, message: 'Movimentação restaurada!', type: 'success' });
-                                }
-                              }}
-                              className="text-emerald-600 font-bold text-xs hover:underline"
-                            >
-                              Restaurar
-                            </button>
+                            {isAlmoxarifado ? (
+                              <button 
+                                onClick={async () => {
+                                  if (window.confirm('Deseja restaurar esta movimentação?')) {
+                                    await updateDoc(doc(db, 'transactions', trans.id), { 
+                                      deletedAt: deleteField()
+                                    });
+                                    setToast({ show: true, message: 'Movimentação restaurada!', type: 'success' });
+                                  }
+                                }}
+                                className="text-emerald-600 font-bold text-xs hover:underline"
+                              >
+                                Restaurar
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">Somente leitura</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -10127,7 +10576,7 @@ export default function App() {
                             >
                               Ver Detalhes
                             </button>
-                            {isAdmin && req.status !== 'ENTREGUE' && (
+                            {isAlmoxarifado && req.status !== 'ENTREGUE' && (
                               <button 
                                 onClick={() => handleDeleteRequest(req.id)}
                                 className="p-2 text-rose-400 hover:bg-rose-50 hover:text-rose-600 rounded-xl transition-all"
@@ -10570,52 +11019,80 @@ export default function App() {
 
             <form onSubmit={handleAddItem} className="space-y-8">
               {/* Common Fields Section */}
-              <div className="bg-[#FAFAF9] p-8 rounded-[32px] border border-[#E7E5E4] grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div className="lg:col-span-1">
-                  <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest mb-2">Fornecedor</label>
+              <div className="bg-[#FAFAF9] p-6 sm:p-8 rounded-[32px] border border-[#E7E5E4] grid grid-cols-1 md:grid-cols-12 gap-5 items-end">
+                <div className="md:col-span-4 min-w-0">
+                  <div className="flex items-center min-h-[20px] mb-2">
+                    <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest">Fornecedor</label>
+                  </div>
                   <input 
                     required
                     list="supplier-suggestions"
                     type="text" 
                     placeholder="Nome do fornecedor"
-                    className="w-full px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
+                    className="w-full min-w-0 px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
                     value={bulkEntry.supplier}
                     onChange={e => setBulkEntry({...bulkEntry, supplier: e.target.value.toUpperCase()})}
                   />
                 </div>
                 
-                <div className="lg:col-span-1">
-                  <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest mb-2">Tipo de Item (Categoria)</label>
-                  <div className="flex gap-2">
-                    {showNewCategoryInput ? (
-                      <div className="flex-1 flex gap-2">
+                <div className="md:col-span-5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-h-[20px] mb-2">
+                    <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest truncate">Tipo de Item (Categoria)</label>
+                    {isAlmoxarifado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewManagedCategoryName('');
+                          setEditingManagedCategory(null);
+                          setShowManageCategoriesModal(true);
+                        }}
+                        className="shrink-0 text-[10px] font-extrabold text-indigo-700 hover:underline uppercase tracking-wider"
+                      >
+                        Gerenciar
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    {isAlmoxarifado && showNewCategoryInput ? (
+                      <div className="flex-1 min-w-0 flex items-center gap-2">
                         <input 
                           type="text"
-                          className="flex-1 px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
-                          placeholder="Nova..."
+                          className="flex-1 min-w-0 w-full px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
+                          placeholder="Nova categoria..."
                           value={newCategoryName}
                           onChange={e => setNewCategoryName(e.target.value)}
                           autoFocus
                         />
                         <button 
                           type="button"
-                          onClick={() => {
-                            if (newCategoryName.trim()) {
-                              setCategories(prev => Array.from(new Set([...prev, newCategoryName.trim()])));
-                              setBulkEntry({...bulkEntry, category: newCategoryName.trim()});
+                          onClick={async () => {
+                            const trimmed = newCategoryName.trim();
+                            if (trimmed) {
+                              await ensureCategoryPersisted(trimmed);
+                              setBulkEntry({...bulkEntry, category: trimmed});
                               setNewCategoryName('');
                               setShowNewCategoryInput(false);
+                              showToast(`Categoria "${trimmed}" salva!`, "success");
                             }
                           }}
-                          className="bg-[#1C1917] text-white p-3 rounded-xl"
+                          className="shrink-0 bg-[#1C1917] text-white p-3 rounded-xl hover:bg-[#292524]"
+                          title="Salvar Nova Categoria"
                         >
                           <Plus size={18} />
+                        </button>
+                        <button 
+                          type="button"
+                          onClick={() => { setShowNewCategoryInput(false); setNewCategoryName(''); }}
+                          className="shrink-0 bg-slate-100 text-slate-600 p-3 rounded-xl hover:bg-slate-200"
+                          title="Cancelar"
+                        >
+                          <X size={18} />
                         </button>
                       </div>
                     ) : (
                       <>
                         <select 
-                          className="flex-1 px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
+                          className="flex-1 min-w-0 w-full px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
                           value={bulkEntry.category}
                           onChange={e => setBulkEntry({...bulkEntry, category: e.target.value})}
                         >
@@ -10623,22 +11100,27 @@ export default function App() {
                             <option key={cat} value={cat}>{cat}</option>
                           ))}
                         </select>
-                        <button 
-                          type="button"
-                          onClick={() => setShowNewCategoryInput(true)}
-                          className="bg-white text-[#1C1917] p-3 rounded-xl border border-[#E7E5E4] hover:bg-[#F5F5F4]"
-                        >
-                          <Plus size={18} />
-                        </button>
+                        {isAlmoxarifado && (
+                          <button 
+                            type="button"
+                            onClick={() => setShowNewCategoryInput(true)}
+                            className="shrink-0 bg-white text-[#1C1917] p-3 rounded-xl border border-[#E7E5E4] hover:bg-[#F5F5F4]"
+                            title="Cadastrar Nova Categoria"
+                          >
+                            <Plus size={18} />
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
                 </div>
 
-                <div className="lg:col-span-1">
-                  <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest mb-2">Origem</label>
+                <div className="md:col-span-3 min-w-0">
+                  <div className="flex items-center min-h-[20px] mb-2">
+                    <label className="block text-xs font-black text-[#78716C] uppercase tracking-widest">Origem</label>
+                  </div>
                   <select 
-                    className="w-full px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
+                    className="w-full min-w-0 px-4 py-3 bg-white border border-[#E7E5E4] rounded-xl focus:ring-2 focus:ring-[#1C1917]/10 font-bold"
                     value={bulkEntry.origin}
                     onChange={e => setBulkEntry({...bulkEntry, origin: e.target.value as any})}
                   >
@@ -11944,16 +12426,18 @@ export default function App() {
                         {isGroup && <p className="text-[11px] text-slate-500 mt-1">{(item as ItemGroup).batches.length} lotes ativos</p>}
                       </div>
                     </div>
-                    <button 
-                      onClick={() => {
-                        setShowDetailModal({ show: false, type: 'low_stock', items: [] });
-                        const targetItem = isGroup ? (item as ItemGroup).batches[0] : (item as Item);
-                        setShowTransactionModal({ show: true, type: actionType, item: targetItem });
-                      }}
-                      className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white transition-all shadow-sm shrink-0 ml-3 ${buttonStyle}`}
-                    >
-                      {actionLabel}
-                    </button>
+                    {canMutateStock && (
+                      <button 
+                        onClick={() => {
+                          setShowDetailModal({ show: false, type: 'low_stock', items: [] });
+                          const targetItem = isGroup ? (item as ItemGroup).batches[0] : (item as Item);
+                          setShowTransactionModal({ show: true, type: actionType, item: targetItem });
+                        }}
+                        className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white transition-all shadow-sm shrink-0 ml-3 ${buttonStyle}`}
+                      >
+                        {actionLabel}
+                      </button>
+                    )}
                   </div>
                 );
               }))}
@@ -11996,7 +12480,7 @@ export default function App() {
                 <span>Logo do Sistema</span>
               </button>
 
-              {isAdmin && (
+              {isAlmoxarifado && (
                 <button
                   type="button"
                   onClick={() => setSettingsTab('tools')}
@@ -12031,10 +12515,12 @@ export default function App() {
                   <div className="p-4 bg-blue-50/80 rounded-2xl border border-blue-100 text-blue-900">
                     <h4 className="text-xs font-black uppercase tracking-wider text-blue-800 mb-1 flex items-center gap-2">
                       <ImageIcon size={16} className="text-blue-600" />
-                      Gerenciamento Completo de Logotipos
+                      {isAlmoxarifado ? 'Gerenciamento Completo de Logotipos' : 'Visualização dos Logotipos Oficiais'}
                     </h4>
                     <p className="text-xs leading-relaxed text-blue-700 font-medium">
-                      Cadastre os logotipos oficiais do <strong>CEO</strong>, do <strong>Consórcio CPSMS</strong>, do <strong>Governo/SUS</strong> e do <strong>Sistema</strong>. Eles serão inseridos automaticamente em todos os documentos PDF, relatórios e recibos.
+                      {isAlmoxarifado
+                        ? <>Cadastre os logotipos oficiais do <strong>CEO</strong>, do <strong>Consórcio CPSMS</strong>, do <strong>Governo/SUS</strong> e do <strong>Sistema</strong>. Eles serão inseridos automaticamente em todos os documentos PDF, relatórios e recibos.</>
+                        : 'Logotipos institucionais utilizados automaticamente nos cabeçalhos de relatórios e documentos PDF.'}
                     </p>
                   </div>
 
@@ -12097,6 +12583,7 @@ export default function App() {
                   </div>
 
                   {/* Grid de 4 Logotipos */}
+                  {isAlmoxarifado && (
                   <div className="grid grid-cols-1 gap-5">
                     {/* 1. Logo da Policlínica */}
                     <div className="p-5 bg-white rounded-2xl border border-sky-200 shadow-xs space-y-3">
@@ -12341,10 +12828,11 @@ export default function App() {
                       </label>
                     </div>
                   </div>
+                  )}
                 </div>
               )}
 
-              {settingsTab === 'tools' && isAdmin && (
+              {settingsTab === 'tools' && isAlmoxarifado && (
                 <div className="p-6 bg-blue-50/80 rounded-2xl border border-blue-100">
                   <div className="flex items-center gap-3 mb-3 text-blue-700">
                     <Users size={22} />
@@ -12711,6 +13199,126 @@ export default function App() {
                   )}
                 </button>
               </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {showManageCategoriesModal && isAlmoxarifado && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[80] flex items-center justify-center p-6">
+          <motion.div 
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="bg-white w-full max-w-lg rounded-[32px] p-8 shadow-2xl flex flex-col max-h-[88vh]"
+          >
+            <div className="flex justify-between items-center mb-6">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 bg-emerald-100 text-emerald-700 rounded-2xl">
+                  <Tag size={22} />
+                </div>
+                <div>
+                  <h3 className="text-xl font-black text-[#1C1917]">Gerenciar Categorias</h3>
+                  <p className="text-xs text-slate-500 font-medium">Adicione ou edite as categorias de materiais do almoxarifado</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => {
+                  setShowManageCategoriesModal(false);
+                  setEditingManagedCategory(null);
+                  setNewManagedCategoryName('');
+                }}
+                className="p-2 hover:bg-[#F5F5F4] rounded-full transition-all text-slate-400"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await handleCreateManagedCategory();
+              }}
+              className="flex gap-2 mb-6"
+            >
+              <input
+                type="text"
+                value={newManagedCategoryName}
+                onChange={e => setNewManagedCategoryName(e.target.value)}
+                placeholder="Nome da nova categoria..."
+                className="flex-1 px-4 py-3 bg-[#F5F5F4] border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 font-bold text-sm text-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={isSavingCategory || !newManagedCategoryName.trim()}
+                className="px-5 py-3 bg-emerald-600 text-white rounded-2xl font-extrabold text-xs hover:bg-emerald-700 transition-all flex items-center gap-1.5 shadow-md disabled:opacity-50"
+              >
+                <Plus size={16} /> Adicionar
+              </button>
+            </form>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {categories.map(cat => {
+                const dbEntry = dbCategories.find(dc => normalizeString(dc.name) === normalizeString(cat));
+                const isEditingThis = editingManagedCategory?.originalName === cat;
+                const itemCount = new Set(items.filter(i => !i.deletedAt && i.category === cat).map(i => i.name)).size;
+                return (
+                  <div
+                    key={`manage-cat-${cat}`}
+                    className="flex items-center justify-between gap-2 p-3 rounded-2xl border border-slate-200/80 bg-[#FAFAF9] hover:border-blue-200 transition-all"
+                  >
+                    {isEditingThis ? (
+                      <div className="flex items-center gap-2 flex-1">
+                        <input
+                          type="text"
+                          value={editingManagedCategory.name}
+                          onChange={e => setEditingManagedCategory({ ...editingManagedCategory, name: e.target.value })}
+                          className="flex-1 px-3 py-1.5 bg-white border border-blue-300 rounded-xl text-sm font-bold text-slate-900 focus:ring-2 focus:ring-blue-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={handleRenameManagedCategory}
+                          disabled={isSavingCategory}
+                          className="p-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-all"
+                          title="Salvar alteração"
+                        >
+                          <Check size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingManagedCategory(null)}
+                          className="p-2 bg-slate-200 text-slate-700 rounded-xl hover:bg-slate-300 transition-all"
+                          title="Cancelar"
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-sm text-slate-900 truncate">{cat}</p>
+                          <p className="text-[10px] font-semibold text-slate-500">
+                            {itemCount} {itemCount === 1 ? 'material vinculado' : 'materiais vinculados'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingManagedCategory({
+                              id: dbEntry?.id || '',
+                              name: cat,
+                              originalName: cat
+                            })
+                          }
+                          className="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 hover:text-blue-700 hover:border-blue-300 rounded-xl text-xs font-bold flex items-center gap-1 transition-all"
+                        >
+                          <Edit2 size={13} /> Editar
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </motion.div>
         </div>
@@ -13181,7 +13789,7 @@ export default function App() {
               </div>
             )}
 
-            {isAdmin && showRequestDetailModal.request.status !== 'ENTREGUE' && (
+            {isAlmoxarifado && showRequestDetailModal.request.status !== 'ENTREGUE' && (
               <div className="mb-8">
                 <div className="flex justify-between items-center mb-2">
                   <label className="text-[10px] font-bold text-[#A8A29E] uppercase tracking-widest block">
@@ -13205,7 +13813,7 @@ export default function App() {
               </div>
             )}
 
-            {isAdmin && (showRequestDetailModal.request.status === 'PENDENTE' || showRequestDetailModal.request.status === 'EM_SEPARACAO') && (
+            {isAlmoxarifado && (showRequestDetailModal.request.status === 'PENDENTE' || showRequestDetailModal.request.status === 'EM_SEPARACAO') && (
               <div className="mb-8 p-6 bg-blue-50/50 border border-blue-100 rounded-3xl">
                 <label className="block text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-3">Adicionar Material Esquecido</label>
                 <div className="relative">
@@ -13275,7 +13883,7 @@ export default function App() {
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
                       <th className="px-4 py-3 font-bold text-xs text-[#78716C]">Item / Material</th>
                       <th className="px-4 py-3 font-bold text-xs text-[#78716C] text-center">{showRequestDetailModal.request.isReturn ? 'Qtd. Devolvida' : 'Qtd. Solicitada'}</th>
-                      {!showRequestDetailModal.request.isReturn && isAdmin && <th className="px-4 py-3 font-bold text-xs text-[#78716C] text-center">Saldo em Estoque</th>}
+                      {!showRequestDetailModal.request.isReturn && hasFullView && <th className="px-4 py-3 font-bold text-xs text-[#78716C] text-center">Saldo em Estoque</th>}
                       {!showRequestDetailModal.request.isReturn && <th className="px-4 py-3 font-bold text-xs text-[#78716C]">Lote de Saída</th>}
                       {!showRequestDetailModal.request.isReturn && <th className="px-4 py-3 font-bold text-xs text-[#78716C] text-center">Qtd. Liberada</th>}
                       {showRequestDetailModal.request.isReturn && <th className="px-4 py-3 font-bold text-xs text-[#78716C] text-center">Lote de Destino</th>}
@@ -13312,7 +13920,7 @@ export default function App() {
                           <td className="px-4 py-3 text-sm font-bold text-center text-[#78716C] bg-slate-50/50">
                             {showRequestDetailModal.request.isReturn ? item.quantity_approved : item.quantity_requested}
                           </td>
-                          {!showRequestDetailModal.request.isReturn && isAdmin && (
+                          {!showRequestDetailModal.request.isReturn && hasFullView && (
                             <td className="px-4 py-3 text-center">
                               <div className="flex flex-col items-center">
                                 <span className={`text-sm font-black ${totalStock <= 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
@@ -13326,7 +13934,7 @@ export default function App() {
                           )}
                           {!showRequestDetailModal.request.isReturn && (
                             <td className="px-4 py-3 text-xs">
-                              {isAdmin && (showRequestDetailModal.request?.status === 'PENDENTE' || showRequestDetailModal.request?.status === 'EM_SEPARACAO') ? (
+                              {isAlmoxarifado && (showRequestDetailModal.request?.status === 'PENDENTE' || showRequestDetailModal.request?.status === 'EM_SEPARACAO') ? (
                                 hasMultipleBatches ? (
                                   <select
                                     value={item.batch_id || ''}
@@ -13364,7 +13972,7 @@ export default function App() {
                           )}
                           {!showRequestDetailModal.request.isReturn && (
                             <td className="px-4 py-3 text-center">
-                              {isAdmin && (showRequestDetailModal.request?.status === 'PENDENTE' || showRequestDetailModal.request?.status === 'EM_SEPARACAO') ? (
+                              {isAlmoxarifado && (showRequestDetailModal.request?.status === 'PENDENTE' || showRequestDetailModal.request?.status === 'EM_SEPARACAO') ? (
                                 <div className="flex justify-center">
                                   <input 
                                     type="number" 
@@ -13399,7 +14007,7 @@ export default function App() {
               </div>
             </div>
 
-            {isAdmin && (
+            {isAlmoxarifado && (
               <div className="flex flex-col gap-3 w-full">
                 <div className="flex gap-3 w-full">
                   {/* PENDENTE or EM_SEPARACAO Actions */}
@@ -13444,7 +14052,7 @@ export default function App() {
               </div>
             )}
 
-            {!isAdmin && showRequestDetailModal.request.status === 'PENDENTE' && showRequestDetailModal.request.requesterEmail === user?.email && (
+            {!hasFullView && showRequestDetailModal.request.status === 'PENDENTE' && showRequestDetailModal.request.requesterEmail === user?.email && (
               <div className="flex gap-3">
                 <button 
                   onClick={() => {
@@ -13518,6 +14126,10 @@ export default function App() {
                 </button>
                 <button 
                   onClick={async () => {
+                    if (!isAlmoxarifado) {
+                      setShowUserDeleteConfirm({ show: false });
+                      return;
+                    }
                     if (showUserDeleteConfirm.user) {
                       try {
                         await deleteDoc(doc(db, 'users', showUserDeleteConfirm.user.id));
@@ -13564,6 +14176,10 @@ export default function App() {
                 </button>
                 <button 
                   onClick={async () => {
+                    if (isDirector) {
+                      setShowStockConfirm({ show: false });
+                      return;
+                    }
                     if (showStockConfirm.notificationId) {
                       try {
                         const itemName = showStockConfirm.itemName;
