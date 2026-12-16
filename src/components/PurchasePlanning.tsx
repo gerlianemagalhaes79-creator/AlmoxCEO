@@ -1326,21 +1326,25 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
       {subTab === 'analysis' && (
         <div className="space-y-4">
           {/* Summary Bar */}
-          <div className="bg-slate-900 text-white rounded-3xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-6">
+          <div className="bg-white rounded-3xl border border-slate-200 px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex flex-wrap items-center gap-6 sm:gap-8">
               <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Itens Selecionados</p>
-                <p className="text-2xl font-extrabold tabular-nums">{formatNumber(summaryStats.count)}</p>
+                <p className="text-xs font-semibold text-slate-500">Itens Selecionados</p>
+                <p className="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums mt-0.5">
+                  {formatNumber(summaryStats.count)}
+                </p>
               </div>
-              <div className="h-9 w-px bg-slate-700 hidden sm:block" />
+              <div className="h-10 w-px bg-slate-200 hidden sm:block" />
               <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Total de Unidades</p>
-                <p className="text-2xl font-extrabold tabular-nums">{formatNumber(summaryStats.totalUnits)}</p>
+                <p className="text-xs font-semibold text-slate-500">Total de Unidades</p>
+                <p className="text-2xl font-extrabold text-slate-900 tracking-tight tabular-nums mt-0.5">
+                  {formatNumber(summaryStats.totalUnits)}
+                </p>
               </div>
-              <div className="h-9 w-px bg-slate-700 hidden sm:block" />
+              <div className="h-10 w-px bg-slate-200 hidden sm:block" />
               <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Custo Total Estimado</p>
-                <p className="text-2xl font-extrabold text-emerald-400 tabular-nums">
+                <p className="text-xs font-semibold text-slate-500">Custo Total Estimado</p>
+                <p className="text-2xl font-extrabold text-emerald-700 tracking-tight tabular-nums mt-0.5">
                   {formatCurrency(summaryStats.totalCost)}
                 </p>
               </div>
@@ -1367,7 +1371,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
                     safetyMargin
                   })
                 }
-                className="px-4 py-2.5 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                className="px-4 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
                 <Download size={15} />
                 <span>Exportar PDF</span>
@@ -1375,7 +1379,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
               <button
                 type="button"
                 onClick={() => exportToExcel(`Planejamento_Compras_${horizonMonth}`, buildPlanItemsFromCurrentSelection())}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet size={15} />
                 <span>Exportar Excel</span>

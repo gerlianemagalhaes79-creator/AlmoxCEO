@@ -97,6 +97,7 @@ import {
   PurchaseHiddenItem
 } from './types';
 import { PurchasePlanning } from './components/PurchasePlanning';
+import { InventoryView } from './components/InventoryView';
 import { 
   BarChart, 
   Bar, 
@@ -404,6 +405,16 @@ export default function App() {
     return { topRequested, topDelivered };
   }, [allRequestItems, requests, userProfile, selectedSector]);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [prefillBulkMaterial, setPrefillBulkMaterial] = useState<{
+    name: string;
+    category: string | null;
+    supplier: string | null;
+    unit_measure?: string | null;
+    origin: 'contract' | 'extra' | 'donation';
+    unit_price: number;
+    min_quantity: number;
+    medication_type?: string;
+  } | null>(null);
   const [showTransactionModal, setShowTransactionModal] = useState<{show: boolean, type: 'entry' | 'exit', item?: Item}>({ show: false, type: 'entry' });
   const [transactionMinStock, setTransactionMinStock] = useState<number>(NaN);
   const [showDetailModal, setShowDetailModal] = useState<{show: boolean, type: 'low_stock' | 'expiry' | 'all_alerts', items: (Item | ItemGroup)[]}>({ show: false, type: 'low_stock', items: [] });
@@ -714,26 +725,49 @@ export default function App() {
 
   useEffect(() => {
     if (showAddModal) {
-      setBulkEntry({
-        supplier: '',
-        category: inventoryLocation === 'Farmácia' ? 'Medicamentos' : 'Expediente',
-        origin: 'extra' as 'contract' | 'extra' | 'donation',
-        room: inventoryLocation === 'Farmácia' ? 'Farmácia' : 'Almoxarifado Principal',
-        items: [{
-          id: Math.random().toString(36).substr(2, 9),
-          name: '',
-          initial_quantity: 1,
-          min_quantity: NaN,
-          batch_number: '',
-          expiry_date: '',
-          is_indeterminate_expiry: false,
-          unit_price: 0,
-          unit_measure: 'Unidade (UN)',
-          medication_type: ''
-        }]
-      });
+      if (prefillBulkMaterial) {
+        setBulkEntry({
+          supplier: prefillBulkMaterial.supplier || '',
+          category: prefillBulkMaterial.category || (inventoryLocation === 'Farmácia' ? 'Medicamentos' : 'Expediente'),
+          origin: prefillBulkMaterial.origin || 'extra',
+          room: inventoryLocation === 'Farmácia' ? 'Farmácia' : 'Almoxarifado Principal',
+          items: [{
+            id: Math.random().toString(36).substr(2, 9),
+            name: prefillBulkMaterial.name || '',
+            initial_quantity: 1,
+            min_quantity: prefillBulkMaterial.min_quantity || NaN,
+            batch_number: '',
+            expiry_date: '',
+            is_indeterminate_expiry: false,
+            unit_price: prefillBulkMaterial.unit_price || 0,
+            unit_measure: prefillBulkMaterial.unit_measure || 'Unidade (UN)',
+            medication_type: prefillBulkMaterial.medication_type || ''
+          }]
+        });
+      } else {
+        setBulkEntry({
+          supplier: '',
+          category: inventoryLocation === 'Farmácia' ? 'Medicamentos' : 'Expediente',
+          origin: 'extra' as 'contract' | 'extra' | 'donation',
+          room: inventoryLocation === 'Farmácia' ? 'Farmácia' : 'Almoxarifado Principal',
+          items: [{
+            id: Math.random().toString(36).substr(2, 9),
+            name: '',
+            initial_quantity: 1,
+            min_quantity: NaN,
+            batch_number: '',
+            expiry_date: '',
+            is_indeterminate_expiry: false,
+            unit_price: 0,
+            unit_measure: 'Unidade (UN)',
+            medication_type: ''
+          }]
+        });
+      }
+    } else {
+      setPrefillBulkMaterial(null);
     }
-  }, [showAddModal, inventoryLocation]);
+  }, [showAddModal, inventoryLocation, prefillBulkMaterial]);
 
   const addBulkItemRow = () => {
     setBulkEntry(prev => ({
@@ -1774,6 +1808,178 @@ export default function App() {
     } catch (error: any) {
       handleFirestoreError(error, OperationType.DELETE, `purchase_plans/${planId}`);
       showToast(`Erro ao excluir plano: ${error.message}`, "error");
+    }
+  };
+
+  // Consolidated InventoryView handlers
+  const handleUpdateMaterialNameDirect = async (batchIds: string[], oldNames: string[], newName: string) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Acesso em modo consulta: edição não permitida.", "error");
+      return;
+    }
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    try {
+      const idSet = new Set(batchIds);
+      const oldNameSet = new Set(oldNames.map(n => n.trim().toLowerCase()));
+      const itemsToUpdate = items.filter(i => !i.deletedAt && (idSet.has(i.id) || oldNameSet.has(i.name.trim().toLowerCase())));
+      const transToUpdate = transactions.filter(t => oldNameSet.has(t.item_name.trim().toLowerCase()));
+
+      const allDocs = [
+        ...itemsToUpdate.map(i => ({ ref: doc(db, 'items', i.id), data: { name: trimmed, updatedAt: serverTimestamp() } })),
+        ...transToUpdate.map(t => ({ ref: doc(db, 'transactions', t.id), data: { item_name: trimmed } }))
+      ];
+
+      for (let i = 0; i < allDocs.length; i += 400) {
+        const batch = writeBatch(db);
+        const chunk = allDocs.slice(i, i + 400);
+        chunk.forEach(op => batch.update(op.ref, op.data));
+        await batch.commit();
+      }
+      showToast("Nome do material atualizado com sucesso!", "success");
+    } catch (error: any) {
+      console.error("Erro ao atualizar nome do material:", error);
+      showToast(`Erro ao atualizar nome: ${error.message}`, "error");
+    }
+  };
+
+  const handleUpdateMaterialCategoryDirect = async (batchIds: string[], newCategory: string) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Apenas usuários do Almoxarifado podem alterar categorias.", "error");
+      return;
+    }
+    const trimmed = newCategory.trim();
+    if (!trimmed || batchIds.length === 0) return;
+    try {
+      await ensureCategoryPersisted(trimmed);
+      for (let i = 0; i < batchIds.length; i += 400) {
+        const batch = writeBatch(db);
+        const chunk = batchIds.slice(i, i + 400);
+        chunk.forEach(id => {
+          batch.update(doc(db, 'items', id), { category: trimmed, updatedAt: serverTimestamp() });
+        });
+        await batch.commit();
+      }
+      showToast(`Categoria atualizada para "${trimmed}"!`, "success");
+    } catch (error: any) {
+      console.error("Erro ao atualizar categoria:", error);
+      showToast(`Erro ao atualizar categoria: ${error.message}`, "error");
+    }
+  };
+
+  const handleUpdateBatchPriceDirect = async (item: Item, newPrice: number) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Acesso em modo consulta: edição não permitida.", "error");
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'items', item.id), {
+        unit_price: Math.max(0, newPrice),
+        updatedAt: serverTimestamp()
+      });
+      showToast("Preço unitário do lote atualizado!", "success");
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, `items/${item.id}`);
+      showToast(`Erro ao atualizar preço: ${error.message}`, "error");
+    }
+  };
+
+  const handleUpdateBatchQuantityDirect = async (item: Item, newQuantity: number) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Acesso em modo consulta: edição de saldo não permitida.", "error");
+      return;
+    }
+    try {
+      const safeQty = Math.max(0, Math.floor(newQuantity));
+      await updateDoc(doc(db, 'items', item.id), {
+        quantity: safeQty,
+        updatedAt: serverTimestamp()
+      });
+      showToast("Saldo do lote atualizado com sucesso!", "success");
+      await checkStockAndNotify(item.name);
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, `items/${item.id}`);
+      showToast(`Erro ao atualizar saldo: ${error.message}`, "error");
+    }
+  };
+
+  const handleSoftDeleteBatches = async (batchIds: string[]) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    if (batchIds.length === 0) return;
+    try {
+      const nowIso = new Date().toISOString();
+      for (let i = 0; i < batchIds.length; i += 400) {
+        const batch = writeBatch(db);
+        const chunk = batchIds.slice(i, i + 400);
+        chunk.forEach(id => {
+          batch.update(doc(db, 'items', id), {
+            deletedAt: nowIso,
+            deletedBy: user?.email || ''
+          });
+        });
+        await batch.commit();
+      }
+      showToast(
+        batchIds.length === 1
+          ? "Item enviado para a Lixeira."
+          : `${batchIds.length} registros enviados para a Lixeira (histórico preservado).`,
+        "success"
+      );
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, 'items');
+      showToast(`Erro ao enviar para lixeira: ${error.message}`, "error");
+    }
+  };
+
+  const handleApplyBalanceAdjustments = async (adjustments: { item: Item; newQty: number }[]) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    if (adjustments.length === 0) return;
+    try {
+      const nowIso = new Date().toISOString();
+      const batch = writeBatch(db);
+      adjustments.forEach(({ item, newQty }) => {
+        const currentQty = Number(item.quantity) || 0;
+        const safeNew = Math.max(0, Math.floor(newQty));
+        const diff = safeNew - currentQty;
+        if (diff === 0) return;
+
+        batch.update(doc(db, 'items', item.id), {
+          quantity: safeNew,
+          updatedAt: serverTimestamp()
+        });
+
+        const txRef = doc(collection(db, 'transactions'));
+        batch.set(txRef, {
+          item_id: item.id,
+          item_name: item.name,
+          type: diff > 0 ? 'entry' : 'exit',
+          origin: item.origin || 'extra',
+          quantity: Math.abs(diff),
+          sector: 'Balanço de Estoque',
+          location: item.location || inventoryLocation,
+          date: nowIso,
+          createdAt: nowIso,
+          responsible: user?.displayName || 'Sistema',
+          responsibleEmail: user?.email || '',
+          batch_number: item.batch_number || '',
+          expiry_date: item.expiry_date || '',
+          supplier: item.supplier || '',
+          ...(diff < 0 ? { exitReason: 'ajuste' } : {}),
+          observation: `Ajuste de Balanço de Estoque (${currentQty} -> ${safeNew})`
+        });
+      });
+
+      await batch.commit();
+      showToast(`Balanço aplicado com sucesso em ${adjustments.length} lote(s)!`, "success");
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, 'items');
+      showToast(`Erro ao aplicar balanço: ${error.message}`, "error");
     }
   };
 
@@ -3390,8 +3596,9 @@ export default function App() {
         const existingPrice = items.find(i => i.name.toLowerCase() === trimmedName.toLowerCase() && (Number(i.unit_price) || 0) > 0)?.unit_price || 0;
         const price = isNaN(itemData.unit_price) || itemData.unit_price === 0 ? existingPrice : itemData.unit_price;
 
-        // Check if item already exists with the same name AND batch AND location
+        // Check if active item already exists with the same name AND batch AND location
         const existingItem = items.find(i => 
+          !i.deletedAt &&
           i.name.toLowerCase() === trimmedName.toLowerCase() && 
           (i.batch_number || '').toLowerCase() === (itemData.batch_number || '').toLowerCase() &&
           (i.location || 'Almoxarifado') === inventoryLocation
@@ -7354,112 +7561,16 @@ export default function App() {
               </AnimatePresence>
             </div>
 
-            <div className="relative">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-              <input 
-                type="text" 
-                placeholder="Buscar insumos e lotes..."
-                className="pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-2xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-64 text-slate-800 shadow-sm transition-all"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-            {activeTab === 'inventory' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200/90 shadow-sm hover:border-blue-300 transition-all">
-                  <Filter size={15} className="text-blue-600" />
-                  <select 
-                    className="text-xs font-extrabold text-slate-700 focus:outline-none bg-transparent cursor-pointer"
-                    value={categoryFilter}
-                    onChange={e => setCategoryFilter(e.target.value)}
-                  >
-                    <option value="all">Todos os Tipos</option>
-                    {Array.from(new Set([...Object.keys(CATEGORY_COLORS), ...categories, ...items.map(i => i.category).filter(Boolean)])).sort().map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200/90 shadow-sm hover:border-blue-300 transition-all">
-                  <TrendingUp size={15} className="text-blue-600" />
-                  <select 
-                    className="text-xs font-extrabold text-slate-700 focus:outline-none bg-transparent cursor-pointer"
-                    value={inventorySort}
-                    onChange={e => setInventorySort(e.target.value as any)}
-                  >
-                    <option value="name_asc">A-Z (Nome)</option>
-                    <option value="name_desc">Z-A (Nome)</option>
-                    <option value="duration_asc">Duração (Menor-Maior)</option>
-                    <option value="duration_desc">Duração (Maior-Menor)</option>
-                  </select>
-                </div>
-                <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200/90 shadow-sm hover:border-blue-300 transition-all">
-                  <Filter size={15} className="text-blue-600" />
-                  <select 
-                    className="text-xs font-extrabold text-slate-700 focus:outline-none bg-transparent cursor-pointer"
-                    value={originFilter}
-                    onChange={e => setOriginFilter(e.target.value as any)}
-                  >
-                    <option value="all">Todas Origens</option>
-                    <option value="contract">Contrato</option>
-                    <option value="extra">Extra</option>
-                    <option value="donation">Doação</option>
-                  </select>
-                </div>
-                {hasFullView && (
-                  <div className="flex flex-wrap gap-2">
-                    {isAlmoxarifado && (
-                      <>
-                        <button 
-                          onClick={() => {
-                            setNewManagedCategoryName('');
-                            setEditingManagedCategory(null);
-                            setShowManageCategoriesModal(true);
-                          }}
-                          className="px-3 py-2 bg-emerald-50 border border-emerald-200/90 rounded-2xl text-emerald-700 hover:text-emerald-800 hover:border-emerald-300 hover:bg-emerald-100 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
-                          title="Cadastrar e Editar Categorias de Materiais"
-                        >
-                          <Plus size={15} className="text-emerald-600" />
-                          <span className="hidden sm:inline">Gerenciar Categorias</span>
-                        </button>
-                        <button 
-                          onClick={() => {
-                            setCategoryModalMaterial('');
-                            setCategoryModalNewCategory('');
-                            setCustomModalCategory('');
-                            setShowChangeCategoryModal(true);
-                          }}
-                          className="px-3 py-2 bg-indigo-50 border border-indigo-200/90 rounded-2xl text-indigo-700 hover:text-indigo-800 hover:border-indigo-300 hover:bg-indigo-100 transition-all shadow-xs flex items-center gap-1.5 text-xs font-bold"
-                          title="Alterar Categoria do Material / Insumo"
-                        >
-                          <Tag size={15} className="text-indigo-600" />
-                          <span className="hidden sm:inline">Alterar Categoria</span>
-                        </button>
-                      </>
-                    )}
-                    <button 
-                      onClick={handleExportLowStockPDF}
-                      className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-2xl text-amber-700 hover:text-amber-800 hover:border-amber-300 hover:bg-amber-100 transition-all shadow-sm flex items-center gap-1.5 text-xs font-bold"
-                      title="Imprimir Relatório de Itens Críticos / Estoque Baixo"
-                    >
-                      <Printer size={16} className="text-amber-600" />
-                      <span className="hidden sm:inline">Relatório Estoque Baixo</span>
-                    </button>
-                    <button 
-                      onClick={handleExportInventory}
-                      className="p-2 bg-white border border-slate-200 rounded-2xl text-slate-600 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50/50 transition-all shadow-sm"
-                      title="Baixar Planilha Excel"
-                    >
-                      <Download size={18} />
-                    </button>
-                    <button 
-                      onClick={handleExportInventoryPDF}
-                      className="p-2 bg-white border border-slate-200 rounded-2xl text-rose-600 hover:text-rose-700 hover:border-rose-300 hover:bg-rose-50 transition-all shadow-sm"
-                      title="Baixar Relatório PDF de Todo Estoque"
-                    >
-                      <Printer size={18} />
-                    </button>
-                  </div>
-                )}
+            {activeTab !== 'inventory' && (
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
+                <input 
+                  type="text" 
+                  placeholder="Buscar insumos e lotes..."
+                  className="pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-2xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-64 text-slate-800 shadow-sm transition-all"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
               </div>
             )}
             {activeTab === 'dashboard' && canMutateStock && (
@@ -8057,547 +8168,39 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-4"
             >
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-3xl border border-blue-100/80 shadow-sm">
-                {hasFullView ? (
-                  <div className="flex items-center gap-2 bg-slate-100/80 p-1.5 rounded-2xl border border-slate-200/80">
-                    <button 
-                      onClick={() => setInventoryLocation('Almoxarifado')}
-                      className={`px-5 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 flex items-center gap-2 ${
-                        inventoryLocation === 'Almoxarifado' 
-                          ? 'bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 text-white shadow-md shadow-blue-600/20' 
-                          : 'text-slate-600 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      <Package size={15} /> Almoxarifado Geral
-                    </button>
-                    <button 
-                      onClick={() => setInventoryLocation('Farmácia')}
-                      className={`px-5 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 flex items-center gap-2 ${
-                        inventoryLocation === 'Farmácia' 
-                          ? 'bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 text-white shadow-md shadow-blue-600/20' 
-                          : 'text-slate-600 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      <Users size={15} /> Estoque Farmácia
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-3 px-4 py-2 bg-blue-50/80 rounded-2xl border border-blue-100">
-                    <div className="p-2 bg-gradient-to-br from-blue-700 to-indigo-900 text-white rounded-xl shadow-sm">
-                      {inventoryLocation === 'Farmácia' ? <Users size={16} /> : <Package size={16} />}
-                    </div>
-                    <div>
-                      <p className="text-xs font-black text-slate-900">
-                        Estoque: <span className="text-blue-700">{inventoryLocation === 'Farmácia' ? 'Medicamentos (Farmácia)' : 'Almoxarifado Geral'}</span>
-                      </p>
-                      <p className="text-[10px] text-slate-500 font-medium">Acesso exclusivo aos medicamentos da Farmácia</p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-3">
-                  {inventoryLocation === 'Farmácia' && !isDirector && (
-                    <button 
-                      onClick={() => setActiveTab('new-request')}
-                      className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-extrabold text-xs rounded-2xl shadow-md hover:shadow-lg transition-all flex items-center gap-2"
-                      title="Solicitar novos medicamentos ao Almoxarifado Geral"
-                    >
-                      <Plus size={16} /> Solicitar ao Almoxarifado
-                    </button>
-                  )}
-                  <span className="text-xs font-black text-slate-500 uppercase tracking-wider bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
-                    Visualização: <span className="text-blue-700 font-black">{inventoryLocation}</span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-3xl border border-blue-100 shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[1000px]">
-                <thead>
-                  <tr className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white">
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Item / Insumo</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Categoria {hasFullView && '/ Fornecedor'}</th>
-                    {hasFullView && <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Origem</th>}
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">{hasFullView ? 'Preço Un.' : '---'}</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider text-center">Quantidade</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Mínimo</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider text-center">Duração</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider">Status Crítico</th>
-                    <th className="px-6 py-4 font-black text-xs text-blue-200/90 uppercase tracking-wider text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-blue-50/80">
-                  {groupedArray.map(group => (
-                    <React.Fragment key={group.name}>
-                      <tr 
-                        className="bg-white hover:bg-blue-50/40 transition-all cursor-pointer group/row"
-                        onClick={() => toggleExpand(group.name)}
-                      >
-                        <td className="px-6 py-4.5">
-                          <div className="flex items-center gap-3">
-                            <div className={`p-1.5 rounded-lg bg-slate-100 text-slate-500 group-hover/row:bg-blue-100 group-hover/row:text-blue-700 transition-all ${expandedItems.has(group.name) ? 'rotate-90 bg-blue-100 text-blue-700' : ''}`}>
-                              <ChevronRight size={16} />
-                            </div>
-                            {isAlmoxarifado && editingMaterialName?.oldName === group.name ? (
-                              <div className="flex flex-col gap-2 p-3 bg-slate-50 border border-slate-200 rounded-2xl shadow-sm" onClick={(e) => e.stopPropagation()}>
-                                <div className="flex items-center gap-2">
-                                  <input 
-                                    type="text" 
-                                    value={editingMaterialName.newName}
-                                    onChange={(e) => setEditingMaterialName({ ...editingMaterialName, newName: e.target.value })}
-                                    className="px-3 py-1 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 font-bold text-sm text-slate-900"
-                                    autoFocus
-                                  />
-                                  <button 
-                                    onClick={handleUpdateMaterialName}
-                                    className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-xl"
-                                    title="Salvar"
-                                  >
-                                    <Check size={18} />
-                                  </button>
-                                  <button 
-                                    onClick={() => setEditingMaterialName(null)}
-                                    className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xl"
-                                    title="Cancelar"
-                                  >
-                                    <X size={18} />
-                                  </button>
-                                </div>
-                                {group.category === 'Medicamentos' && (
-                                  <div className="flex flex-col gap-1 bg-white p-2 rounded-xl border border-slate-200">
-                                    <div className="flex flex-wrap gap-1 items-center">
-                                      <span className="text-[8px] font-black text-slate-500 uppercase tracking-wider mr-1">Unidades:</span>
-                                      {['mg', 'mcg', 'UI', 'g', 'ml', '%'].map(unit => (
-                                        <button
-                                          key={unit}
-                                          type="button"
-                                          onClick={() => {
-                                            let currentName = editingMaterialName.newName.trim();
-                                            if (currentName) {
-                                              if (!currentName.endsWith(' ')) {
-                                                currentName += ' ';
-                                              }
-                                              currentName += unit;
-                                              setEditingMaterialName({ ...editingMaterialName, newName: currentName });
-                                            }
-                                          }}
-                                          className="px-1.5 py-0.5 bg-slate-100 hover:bg-blue-700 hover:text-white text-slate-700 rounded text-[9px] font-bold transition-all uppercase"
-                                        >
-                                          +{unit}
-                                        </button>
-                                      ))}
-                                    </div>
-                                    <div className="flex flex-wrap gap-1 items-center">
-                                      <span className="text-[8px] font-black text-slate-500 uppercase tracking-wider mr-1">Dosagem:</span>
-                                      {['500 mg', '1000 mg', '1000 UI', '5000 UI', '10.000 UI', '50.000 UI'].map(dose => (
-                                        <button
-                                          key={dose}
-                                          type="button"
-                                          onClick={() => {
-                                            let currentName = editingMaterialName.newName.trim();
-                                            if (currentName) {
-                                              if (!currentName.endsWith(' ')) {
-                                                currentName += ' ';
-                                              }
-                                              currentName += dose;
-                                              setEditingMaterialName({ ...editingMaterialName, newName: currentName });
-                                            }
-                                          }}
-                                          className="px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 rounded text-[9px] font-bold transition-all uppercase"
-                                        >
-                                          +{dose}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="flex flex-col">
-                                <div className="flex items-center gap-2 group/name flex-wrap">
-                                  <p className="font-extrabold text-sm text-slate-900 group-hover/row:text-blue-700 transition-colors">{group.name}</p>
-                                  {group.unit_measure && (
-                                    <span className="text-[9px] font-black px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 uppercase tracking-wider">
-                                      {group.unit_measure}
-                                    </span>
-                                  )}
-                                  {Array.from(new Set(group.batches.map(b => b.medication_type).filter(Boolean))).map(type => (
-                                    <span key={type} className="text-[9px] font-black px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100/80 uppercase tracking-wider">
-                                      {type}
-                                    </span>
-                                  ))}
-                                  {isAlmoxarifado && (
-                                    <button 
-                                      onClick={(e) => { e.stopPropagation(); setEditingMaterialName({ oldName: group.name, newName: group.name }); }}
-                                      className="opacity-0 group-hover/name:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
-                                      title="Editar Nome do Material"
-                                    >
-                                      <Edit2 size={14} />
-                                    </button>
-                                  )}
-                                </div>
-                                {group.batches[0]?.description && (
-                                  <p className="text-[10px] text-slate-400 italic mt-0.5 line-clamp-1">{group.batches[0].description}</p>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-6 py-4.5" onClick={(e) => e.stopPropagation()}>
-                          {isAlmoxarifado && editingCategory?.name === group.name && !editingCategory?.itemId ? (
-                            <div className="flex flex-col gap-1.5 bg-indigo-50/90 p-2.5 border border-indigo-200 rounded-2xl shadow-md min-w-[210px]">
-                              <label className="text-[10px] font-black text-indigo-900 uppercase tracking-wider">Nova Categoria:</label>
-                              <select 
-                                value={editingCategory.currentCategory === '__NEW__' ? '__NEW__' : editingCategory.currentCategory}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  if (val === '__NEW__') {
-                                    setEditingCategory({ ...editingCategory, currentCategory: '__NEW__' });
-                                  } else {
-                                    setEditingCategory({ ...editingCategory, currentCategory: val });
-                                  }
-                                }}
-                                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-extrabold text-slate-800 focus:ring-2 focus:ring-indigo-500"
-                              >
-                                {categories.map(cat => (
-                                  <option key={`cat-select-${cat}`} value={cat}>{cat}</option>
-                                ))}
-                                <option value="__NEW__">+ Cadastrar Nova Categoria...</option>
-                              </select>
-
-                              {editingCategory.currentCategory === '__NEW__' && (
-                                <input 
-                                  type="text"
-                                  placeholder="Digite a nova categoria"
-                                  value={customNewCategory}
-                                  onChange={(e) => setCustomNewCategory(e.target.value)}
-                                  className="w-full px-2.5 py-1 bg-white border border-indigo-300 rounded-xl text-xs font-extrabold text-indigo-900 focus:ring-2 focus:ring-indigo-500"
-                                  autoFocus
-                                />
-                              )}
-
-                              <div className="flex items-center gap-1.5 mt-1">
-                                <button 
-                                  onClick={() => handleUpdateCategory()}
-                                  className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1 shadow-xs"
-                                  title="Salvar Categoria"
-                                >
-                                  <Check size={14} /> Salvar
-                                </button>
-                                <button 
-                                  onClick={() => { setEditingCategory(null); setCustomNewCategory(''); }}
-                                  className="py-1.5 px-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-bold text-xs transition-all"
-                                  title="Cancelar"
-                                >
-                                  <X size={14} />
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-1.5 group/cat">
-                              <div>
-                                <p className="text-xs font-bold text-slate-800">{group.category || '---'}</p>
-                                {hasFullView && <p className="text-[10px] font-medium text-slate-400 mt-0.5">{group.supplier || '---'}</p>}
-                              </div>
-                              {isAlmoxarifado && (
-                                <button 
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setEditingCategory({ name: group.name, currentCategory: group.category || categories[0] || 'Expediente' });
-                                    setCustomNewCategory('');
-                                  }}
-                                  className="opacity-0 group-hover/cat:opacity-100 p-1 text-slate-400 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-all"
-                                  title="Alterar Categoria deste Material"
-                                >
-                                  <Edit2 size={13} />
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-6 py-4.5">
-                          {hasFullView ? (
-                            (() => {
-                              const origins = new Set(group.batches.map(b => b.origin));
-                              if (origins.size === 1) {
-                                const origin = Array.from(origins)[0];
-                                return (
-                                  <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-md border ${
-                                    origin === 'contract' ? 'bg-blue-50 text-blue-700 border-blue-200/80' : 
-                                    origin === 'donation' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 
-                                    'bg-indigo-50 text-indigo-700 border-indigo-200/80'
-                                  }`}>
-                                    {origin === 'contract' ? 'Contrato' : origin === 'donation' ? 'Doação' : 'Extra'}
-                                  </span>
-                                );
-                              }
-                              return (
-                                <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200 uppercase">
-                                  {group.batches.length} Lotes
-                                </span>
-                              );
-                            })()
-                          ) : (
-                            <span className="text-xs text-slate-300">---</span>
-                          )}
-                        </td>
-                        <td className="px-6 py-4.5 font-semibold text-slate-600 text-xs">---</td>
-                        <td className="px-6 py-4.5">
-                          <div className="flex flex-col items-center justify-center bg-slate-50/90 rounded-2xl py-1.5 px-3 border border-slate-200/80 min-w-[80px]">
-                            <span className={`text-base font-black ${group.total_quantity <= (group.min_quantity || 0) ? 'text-amber-600' : 'text-slate-900'}`}>
-                              {group.total_quantity}
-                            </span>
-                            <span className="text-[8px] font-black text-slate-400 uppercase tracking-wider">Estoque Total</span>
-                          </div>
-                        </td>
-                        <td className="px-6 py-4.5 text-xs font-semibold text-slate-600">
-                          <div className="flex flex-col">
-                            <span className="flex items-center gap-1 font-bold text-slate-800">
-                              {group.min_quantity !== undefined && !isNaN(group.min_quantity) ? group.min_quantity : '---'}
-                              <TrendingUp size={12} className="text-blue-600" />
-                            </span>
-                            {group.weeklyExitRate > 0 && <span className="text-[10px] text-slate-400">({group.weeklyExitRate.toFixed(1)}/sem)</span>}
-                          </div>
-                        </td>
-                        <td className="px-6 py-4.5">
-                          <div className={`flex flex-col items-center justify-center py-1.5 px-2.5 rounded-xl border ${
-                            group.durationWeeks === 'infinite' ? 'bg-blue-50 border-blue-200 text-blue-700' :
-                            group.durationWeeks <= 4 ? 'bg-rose-50 border-rose-200 text-rose-700' :
-                            group.durationWeeks <= 8 ? 'bg-amber-50 border-amber-200 text-amber-700' :
-                            'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          }`}>
-                            <span className="text-xs font-black">
-                              {group.durationWeeks === 'infinite' ? '∞' : `${group.durationWeeks.toFixed(1)} sem`}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-6 py-4.5 text-xs">
-                          {group.durationWeeks !== 'infinite' ? (
-                            <span className={`font-black uppercase tracking-tight text-[10px] px-2 py-0.5 rounded-md border ${
-                              group.durationWeeks <= 4 ? 'bg-rose-50 text-rose-700 border-rose-200' :
-                              group.durationWeeks <= 8 ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                              'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            }`}>
-                              {group.durationWeeks <= 4 ? 'Muito Crítico' :
-                               group.durationWeeks <= 8 ? 'Atenção' :
-                               'Normal'}
-                            </span>
-                          ) : (
-                            <span className="text-slate-300">---</span>
-                          )}
-                        </td>
-                        <td className="px-6 py-4.5 text-right">
-                          <div className="flex flex-col items-end gap-0.5">
-                            <button className="text-xs font-extrabold text-blue-700 group-hover/row:text-blue-900 uppercase tracking-wider flex items-center gap-1">
-                              {expandedItems.has(group.name) ? 'Recolher' : 'Ver Lotes'}
-                            </button>
-                            <span className="text-[10px] text-slate-400 font-medium">
-                              {group.batches.length} remessas
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
-                      
-                      {expandedItems.has(group.name) && group.batches.map(item => (
-                        <tr key={item.id} className="bg-slate-50/70 hover:bg-blue-50/50 transition-all border-l-4 border-blue-600">
-                          <td className="px-12 py-3.5">
-                            <div className="flex items-center gap-2">
-                              <p className="text-xs font-mono font-bold text-slate-800">Lote: {item.batch_number || '---'}</p>
-                              {item.unit_measure && (
-                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100/80 text-amber-900 border border-amber-200 uppercase tracking-wide">
-                                  {item.unit_measure}
-                                </span>
-                              )}
-                              {item.medication_type && (
-                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 border border-slate-300/60 uppercase tracking-wide">
-                                  {item.medication_type}
-                                </span>
-                              )}
-                            </div>
-                            {item.description && <p className="text-[10px] text-slate-400 italic mt-0.5">{item.description}</p>}
-                          </td>
-                          <td className="px-6 py-3.5">
-                            {hasFullView ? (
-                              <p className="text-xs text-slate-600 font-medium">{item.supplier || '---'}</p>
-                            ) : (
-                              <p className="text-xs text-slate-400">---</p>
-                            )}
-                          </td>
-                          <td className="px-6 py-3.5">
-                            {hasFullView ? (
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${item.origin === 'contract' ? 'bg-blue-100 text-blue-800' : item.origin === 'donation' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'}`}>
-                                {item.origin === 'contract' ? 'Contrato' : item.origin === 'donation' ? 'Doação' : 'Extra'}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-300">---</span>
-                            )}
-                          </td>
-                          <td className="px-6 py-3.5 text-xs text-slate-700 font-medium">
-                            {hasFullView ? (
-                              isAlmoxarifado && editingPrice?.id === item.id ? (
-                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                  <input 
-                                    type="number" 
-                                    step="0.01"
-                                    value={editingPrice.price}
-                                    onChange={(e) => setEditingPrice({ ...editingPrice, price: parseFloat(e.target.value) || 0 })}
-                                    className="w-24 px-2 py-1 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-bold text-xs"
-                                    autoFocus
-                                  />
-                                  <button 
-                                    onClick={handleUpdatePrice}
-                                    className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md"
-                                    title="Salvar"
-                                  >
-                                    <Check size={14} />
-                                  </button>
-                                  <button 
-                                    onClick={() => setEditingPrice(null)}
-                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded-md"
-                                    title="Cancelar"
-                                  >
-                                    <X size={14} />
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-2 group/price">
-                                  <span className="font-bold text-slate-900">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.unit_price)}</span>
-                                  {isAlmoxarifado && (
-                                    <button 
-                                      onClick={(e) => { e.stopPropagation(); setEditingPrice({ id: item.id, price: item.unit_price }); }}
-                                      className="opacity-0 group-hover/price:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
-                                      title="Editar Preço"
-                                    >
-                                      <Edit2 size={12} />
-                                    </button>
-                                  )}
-                                </div>
-                              )
-                            ) : (
-                              '---'
-                            )}
-                          </td>
-                          <td className="px-6 py-3.5 text-center">
-                            {isAlmoxarifado ? (
-                              editingQuantity?.id === item.id ? (
-                                <div className="flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                  <input 
-                                    type="number" 
-                                    min="0"
-                                    value={editingQuantity.quantity}
-                                    onChange={(e) => setEditingQuantity({ ...editingQuantity, quantity: parseInt(e.target.value) || 0 })}
-                                    className="w-20 px-2 py-1 bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-bold text-xs"
-                                    autoFocus
-                                  />
-                                  <button 
-                                    onClick={handleUpdateQuantity}
-                                    className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-md"
-                                    title="Salvar"
-                                  >
-                                    <Check size={14} />
-                                  </button>
-                                  <button 
-                                    onClick={() => setEditingQuantity(null)}
-                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded-md"
-                                    title="Cancelar"
-                                  >
-                                    <X size={14} />
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex flex-col items-center group/qty">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className={`text-sm font-black ${item.quantity <= (item.min_quantity || 0) ? 'text-amber-600' : 'text-slate-900'}`}>
-                                      {item.quantity} un
-                                    </span>
-                                    <button 
-                                      onClick={(e) => { e.stopPropagation(); setEditingQuantity({ id: item.id, quantity: item.quantity }); }}
-                                      className="opacity-0 group-hover/qty:opacity-100 p-1 text-slate-400 hover:text-blue-700 transition-all"
-                                      title="Editar Quantidade"
-                                    >
-                                      <Edit2 size={12} />
-                                    </button>
-                                  </div>
-                                </div>
-                              )
-                            ) : (
-                              <span className={`text-sm font-black ${item.quantity <= (item.min_quantity || 0) ? 'text-amber-600' : 'text-slate-900'}`}>
-                                {item.quantity} un
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-3.5 text-xs text-slate-300">---</td>
-                          <td className="px-6 py-3.5 text-center">
-                            {item.expiry_date ? (
-                              <span className={`text-xs font-bold ${item.expiry_date === 'Indeterminada' ? 'text-blue-700' : isNearExpiry(item) ? 'text-rose-600 font-black' : 'text-slate-700'}`}>
-                                {item.expiry_date === 'Indeterminada' ? 'Indeterminada' : new Date(item.expiry_date).toLocaleDateString('pt-BR')}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 text-xs italic">N/A</span>
-                            )}
-                          </td>
-                          <td className="px-6 py-3.5 text-xs text-slate-300">---</td>
-                          <td className="px-6 py-3.5 text-right space-x-1.5">
-                            {canMutateStock && (
-                              <>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'entry', item }); }}
-                                  className="p-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-all border border-emerald-200/60"
-                                  title="Adicionar Entrada"
-                                >
-                                  <Plus size={15} />
-                                </button>
-                                <button 
-                                  onClick={(e) => { e.stopPropagation(); setShowTransactionModal({ show: true, type: 'exit', item }); }}
-                                  className="p-1.5 text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-all border border-blue-200/60"
-                                  title="Registrar Saída"
-                                >
-                                  <ArrowUpRight size={15} />
-                                </button>
-                              </>
-                            )}
-                            {isAlmoxarifado && (
-                              <button 
-                                onClick={(e) => { e.stopPropagation(); handleDeleteItem(item.id); }}
-                                className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-all border border-rose-200/60"
-                                title="Excluir Lote"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </React.Fragment>
-                  ))}
-                </tbody>
-                <tfoot className="bg-slate-900 text-white border-t-2 border-slate-800">
-                  <tr>
-                    <td colSpan={4} className="px-6 py-4 font-black text-slate-300 text-right uppercase tracking-wider text-xs">Volume Total em Estoque</td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-col items-center justify-center bg-gradient-to-r from-blue-600 to-indigo-700 text-white rounded-2xl py-2 px-3 shadow-md border border-blue-500/30">
-                        <span className="text-xl font-black">{totalVolume.toLocaleString('pt-BR')}</span>
-                        <span className="text-[8px] font-black uppercase tracking-widest opacity-90">Unidades</span>
-                      </div>
-                    </td>
-                    <td colSpan={4}></td>
-                  </tr>
-                </tfoot>
-              </table>
-              </div>
-              {filteredItems.length === 0 && (
-                <div className="p-16 text-center">
-                  <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
-                    <Package size={32} />
-                  </div>
-                  <p className="text-slate-900 font-extrabold text-base">Nenhum item encontrado no estoque</p>
-                  <p className="text-slate-500 text-xs max-w-sm mx-auto mt-1">Tente ajustar os termos de busca ou selecionar outra categoria nos filtros acima.</p>
-                </div>
-              )}
-              </div>
+              <InventoryView
+                items={items}
+                transactions={transactions}
+                categories={categories}
+                inventoryLocation={inventoryLocation}
+                onLocationChange={setInventoryLocation}
+                hasFullView={hasFullView}
+                isAlmoxarifado={isAlmoxarifado}
+                isDirector={isDirector}
+                canMutateStock={canMutateStock}
+                letterheadImage={letterheadImage}
+                onRequestFromAlmoxarifado={() => setActiveTab('new-request')}
+                onOpenNewEntryForMaterial={(material) => {
+                  setPrefillBulkMaterial(material);
+                  setShowAddModal(true);
+                }}
+                onOpenBatchEntry={(item) => setShowTransactionModal({ show: true, type: 'entry', item })}
+                onOpenBatchExit={(item) => setShowTransactionModal({ show: true, type: 'exit', item })}
+                onOpenManageCategories={() => {
+                  setNewManagedCategoryName('');
+                  setEditingManagedCategory(null);
+                  setShowManageCategoriesModal(true);
+                }}
+                onExportLowStockPDF={handleExportLowStockPDF}
+                onUpdateMaterialName={handleUpdateMaterialNameDirect}
+                onUpdateMaterialCategory={handleUpdateMaterialCategoryDirect}
+                onUpdateBatchPrice={handleUpdateBatchPriceDirect}
+                onUpdateBatchQuantity={handleUpdateBatchQuantityDirect}
+                onSoftDeleteBatches={handleSoftDeleteBatches}
+                onApplyBalanceAdjustments={handleApplyBalanceAdjustments}
+                showToast={showToast}
+              />
             </motion.div>
           )}
 
