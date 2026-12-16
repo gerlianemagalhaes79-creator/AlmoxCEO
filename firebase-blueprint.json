@@ -119,6 +119,43 @@
       "properties": {
         "appLogo": { "type": "string" }
       }
+    },
+    "PurchasePlan": {
+      "title": "PurchasePlan",
+      "description": "Saved purchasing planning order with tracking and receipts",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "protocol": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Rascunho", "Enviado para Compras", "Aprovado/Empenhado", "Concluído", "Cancelado"] },
+        "observations": { "type": "string", "maxLength": 2000 },
+        "horizonMonth": { "type": "string", "maxLength": 10 },
+        "horizonDays": { "type": "number" },
+        "windowDays": { "type": "number" },
+        "safetyMargin": { "type": "string", "enum": ["0%", "10%", "20%", "30d", "60d"] },
+        "locationFilter": { "type": "string", "enum": ["Almoxarifado", "Farmácia", "Todos"] },
+        "totalItems": { "type": "number" },
+        "totalUnits": { "type": "number" },
+        "totalEstimatedCost": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["title", "status", "horizonMonth", "horizonDays", "windowDays", "safetyMargin", "totalItems", "totalUnits", "totalEstimatedCost", "createdAt", "createdBy"]
+    },
+    "PurchaseHiddenItem": {
+      "title": "PurchaseHiddenItem",
+      "description": "Occasional, replaced, or discontinued materials hidden from automatic purchase planning",
+      "type": "object",
+      "properties": {
+        "materialKey": { "type": "string", "maxLength": 256 },
+        "name": { "type": "string", "maxLength": 250 },
+        "category": { "type": "string", "maxLength": 100 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "hiddenAt": { "type": "string", "format": "date-time" },
+        "hiddenBy": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["materialKey", "name", "hiddenAt", "hiddenBy"]
     }
   },
   "firestore": {
@@ -157,6 +194,14 @@
     "/settings": {
       "schema": "Setting",
       "description": "Collection of system global settings"
+    },
+    "/purchase_plans": {
+      "schema": "PurchasePlan",
+      "description": "Collection of saved purchase plans and order tracking"
+    },
+    "/purchase_hidden_items": {
+      "schema": "PurchaseHiddenItem",
+      "description": "Collection of materials hidden from automatic purchase planning"
     }
   }
 }

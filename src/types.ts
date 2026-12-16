@@ -109,3 +109,72 @@ export interface Transaction {
   returnReason?: string;
   observation?: string;
 }
+
+export type PurchaseSafetyMargin = '0%' | '10%' | '20%' | '30d' | '60d';
+export type PurchaseUrgency = 'ZERADO' | 'URGENTE' | 'PROGRAMAR' | 'SEGURO';
+export type PurchaseTrend = 'Subindo' | 'Caindo' | 'Estável' | 'Sem histórico';
+export type PurchaseAbcClass = 'A' | 'B' | 'C';
+export type PurchasePlanStatus =
+  | 'Rascunho'
+  | 'Enviado para Compras'
+  | 'Aprovado/Empenhado'
+  | 'Concluído'
+  | 'Cancelado';
+
+export interface PurchasePlanItem {
+  materialKey: string;
+  code?: string;
+  name: string;
+  category: string;
+  supplier: string;
+  unitMeasure: string;
+  abcClass: PurchaseAbcClass;
+  urgency: PurchaseUrgency;
+  validStock: number;
+  dailyConsumption: number;
+  monthlyConsumption: number;
+  coverageDays: number | null;
+  periodDemand: number;
+  safetyStock: number;
+  totalNeed: number;
+  suggestedQty: number;
+  plannedQty: number;
+  receivedQty: number;
+  unitPrice: number;
+  estimatedValue: number;
+  repressedDemand: number;
+  trend: PurchaseTrend;
+  observation?: string;
+}
+
+export interface PurchasePlan {
+  id: string;
+  title: string;
+  protocol?: string;
+  status: PurchasePlanStatus;
+  observations?: string;
+  horizonMonth: string;
+  horizonDays: number;
+  windowDays: 90 | 180 | 365;
+  safetyMargin: PurchaseSafetyMargin;
+  locationFilter: 'Almoxarifado' | 'Farmácia' | 'Todos';
+  totalItems: number;
+  totalUnits: number;
+  totalEstimatedCost: number;
+  items: PurchasePlanItem[];
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  createdByName?: string;
+}
+
+export interface PurchaseHiddenItem {
+  id: string;
+  materialKey: string;
+  name: string;
+  category?: string;
+  reason?: string;
+  hiddenAt: string;
+  hiddenBy: string;
+}
+

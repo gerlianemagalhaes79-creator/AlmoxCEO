@@ -40,7 +40,8 @@ import {
   Activity,
   PieChart as PieChartIcon,
   Image as ImageIcon,
-  Tag
+  Tag,
+  ShoppingCart
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -82,7 +83,20 @@ import {
 import { initializeApp } from 'firebase/app';
 import { db, auth } from './firebase';
 import firebaseConfig from '../firebase-applet-config.json';
-import { Item, Transaction, UserProfile, MaterialRequest, RequestItem, Notification, CategoryItem } from './types';
+import {
+  Item,
+  Transaction,
+  UserProfile,
+  MaterialRequest,
+  RequestItem,
+  Notification,
+  CategoryItem,
+  PurchasePlan,
+  PurchasePlanItem,
+  PurchasePlanStatus,
+  PurchaseHiddenItem
+} from './types';
+import { PurchasePlanning } from './components/PurchasePlanning';
 import { 
   BarChart, 
   Bar, 
@@ -329,6 +343,8 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [requests, setRequests] = useState<MaterialRequest[]>([]);
   const [allRequestItems, setAllRequestItems] = useState<RequestItem[]>([]);
+  const [savedPurchasePlans, setSavedPurchasePlans] = useState<PurchasePlan[]>([]);
+  const [hiddenPurchaseItems, setHiddenPurchaseItems] = useState<PurchaseHiddenItem[]>([]);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -356,7 +372,7 @@ export default function App() {
   const [isEditingQuantitativoAnalysis, setIsEditingQuantitativoAnalysis] = useState(false);
   const quantitativoReportRef = useRef<HTMLDivElement>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'inventory' | 'history' | 'requests' | 'reports' | 'my-requests' | 'new-request' | 'users' | 'trash' | 'leader-stats'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'inventory' | 'history' | 'requests' | 'reports' | 'my-requests' | 'new-request' | 'users' | 'trash' | 'leader-stats' | 'purchase-planning'>('dashboard');
   const leaderStatistics = useMemo(() => {
     if (userProfile?.role !== 'LÍDER' && userProfile?.role !== 'SETOR') return { topRequested: [], topDelivered: [] };
 
@@ -1651,6 +1667,157 @@ export default function App() {
       unsubscribeNotifications();
     };
   }, [user, hasFullView]);
+
+  useEffect(() => {
+    if (!user || !hasFullView) {
+      setSavedPurchasePlans([]);
+      setHiddenPurchaseItems([]);
+      return;
+    }
+
+    const qPlans = query(collection(db, 'purchase_plans'), orderBy('createdAt', 'desc'));
+    const unsubPlans = onSnapshot(qPlans, (snapshot) => {
+      setSavedPurchasePlans(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as PurchasePlan)));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'purchase_plans');
+    });
+
+    const qHidden = query(collection(db, 'purchase_hidden_items'), orderBy('name', 'asc'));
+    const unsubHidden = onSnapshot(qHidden, (snapshot) => {
+      setHiddenPurchaseItems(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as PurchaseHiddenItem)));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'purchase_hidden_items');
+    });
+
+    return () => {
+      unsubPlans();
+      unsubHidden();
+    };
+  }, [user, hasFullView]);
+
+  const handleSavePurchasePlan = async (
+    planData: Omit<PurchasePlan, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'createdByName'>
+  ) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    try {
+      const nowIso = new Date().toISOString();
+      await addDoc(collection(db, 'purchase_plans'), {
+        ...planData,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createdBy: user?.email || '',
+        createdByName: user?.displayName || user?.email || 'Almoxarifado'
+      });
+      showToast(`Plano "${planData.title}" salvo com sucesso!`, "success");
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.CREATE, 'purchase_plans');
+      showToast(`Erro ao salvar plano: ${error.message}`, "error");
+    }
+  };
+
+  const handleUpdatePurchasePlanStatus = async (planId: string, status: PurchasePlanStatus) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'purchase_plans', planId), {
+        status,
+        updatedAt: new Date().toISOString()
+      });
+      showToast(`Status atualizado para "${status}"!`, "success");
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, `purchase_plans/${planId}`);
+      showToast(`Erro ao atualizar status: ${error.message}`, "error");
+    }
+  };
+
+  const handleUpdatePurchasePlanReceipt = async (
+    planId: string,
+    updatedItems: PurchasePlanItem[],
+    nextStatus?: PurchasePlanStatus
+  ) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    try {
+      const payload: Record<string, unknown> = {
+        items: updatedItems,
+        updatedAt: new Date().toISOString()
+      };
+      if (nextStatus) payload.status = nextStatus;
+      await updateDoc(doc(db, 'purchase_plans', planId), payload);
+      showToast(
+        nextStatus === 'Concluído'
+          ? 'Recebimento total registrado e plano concluído!'
+          : 'Recebimento atualizado com sucesso!',
+        'success'
+      );
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.UPDATE, `purchase_plans/${planId}`);
+      showToast(`Erro ao registrar recebimento: ${error.message}`, "error");
+    }
+  };
+
+  const handleDeletePurchasePlan = async (planId: string) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'purchase_plans', planId));
+      showToast('Plano de compras excluído.', 'success');
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.DELETE, `purchase_plans/${planId}`);
+      showToast(`Erro ao excluir plano: ${error.message}`, "error");
+    }
+  };
+
+  const handleHidePurchaseMaterial = async (material: {
+    materialKey: string;
+    name: string;
+    category: string;
+    reason?: string;
+  }) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    const safeId = getSafeDocId(material.materialKey || material.name);
+    if (!safeId) return;
+    try {
+      await setDoc(doc(db, 'purchase_hidden_items', safeId), {
+        materialKey: material.materialKey,
+        name: material.name,
+        category: material.category || 'Outros',
+        reason: material.reason || 'Descontinuado / Compra eventual',
+        hiddenAt: new Date().toISOString(),
+        hiddenBy: user?.email || ''
+      });
+      showToast(`"${material.name}" movido para Itens Ocultos.`, "success");
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.WRITE, `purchase_hidden_items/${safeId}`);
+      showToast(`Erro ao ocultar item: ${error.message}`, "error");
+    }
+  };
+
+  const handleRestorePurchaseMaterial = async (hiddenId: string) => {
+    if (!isAlmoxarifado || isDirector) {
+      showToast("Operação não permitida: perfil em modo de consulta.", "error");
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'purchase_hidden_items', hiddenId));
+      showToast('Item restaurado ao planejamento automático!', 'success');
+    } catch (error: any) {
+      handleFirestoreError(error, OperationType.DELETE, `purchase_hidden_items/${hiddenId}`);
+      showToast(`Erro ao restaurar item: ${error.message}`, "error");
+    }
+  };
 
   // Retroactive check to sync materials that are currently with zero stock as notifications for administrators
   useEffect(() => {
@@ -6831,6 +6998,20 @@ export default function App() {
                   </button>
 
                   <button 
+                    onClick={() => { setActiveTab('purchase-planning'); setIsMobileMenuOpen(false); }}
+                    className={`group flex items-center justify-between px-3.5 py-2.5 rounded-2xl transition-all duration-200 text-xs ${
+                      activeTab === 'purchase-planning' 
+                        ? 'bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 text-white font-extrabold shadow-md shadow-blue-600/20' 
+                        : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50/80 font-bold'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <ShoppingCart size={18} className={activeTab === 'purchase-planning' ? 'text-white' : 'text-slate-400 group-hover:text-blue-600 transition-colors'} />
+                      <span className="whitespace-nowrap">Planejamento de Compras</span>
+                    </div>
+                  </button>
+
+                  <button 
                     onClick={() => { setActiveTab('users'); setIsMobileMenuOpen(false); }}
                     className={`group flex items-center justify-between px-3.5 py-2.5 rounded-2xl transition-all duration-200 text-xs ${
                       activeTab === 'users' 
@@ -6977,6 +7158,7 @@ export default function App() {
               {activeTab === 'new-request' && `Nova Solicitação - ${selectedSector || ''}`}
               {editingRequest && ' - Editando Solicitação'}
               {activeTab === 'reports' && 'Relatórios e Análises'}
+              {activeTab === 'purchase-planning' && 'Planejamento de Compras'}
               {activeTab === 'leader-stats' && 'Estatísticas do Almoxarifado'}
             </h2>
               {activeTab === 'dashboard' && (
@@ -10142,6 +10324,35 @@ export default function App() {
                   </div>
                 </div>
               )}
+            </motion.div>
+          )}
+
+          {activeTab === 'purchase-planning' && hasFullView && (
+            <motion.div
+              key="purchase-planning"
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+            >
+              <PurchasePlanning
+                items={items}
+                transactions={transactions}
+                requests={requests}
+                allRequestItems={allRequestItems}
+                savedPlans={savedPurchasePlans}
+                hiddenItems={hiddenPurchaseItems}
+                isAlmoxarifado={isAlmoxarifado}
+                isDirector={isDirector}
+                letterheadImage={letterheadImage}
+                categories={categories}
+                onSavePlan={handleSavePurchasePlan}
+                onUpdatePlanStatus={handleUpdatePurchasePlanStatus}
+                onUpdatePlanItemsReceipt={handleUpdatePurchasePlanReceipt}
+                onDeletePlan={handleDeletePurchasePlan}
+                onHideMaterial={handleHidePurchaseMaterial}
+                onRestoreMaterial={handleRestorePurchaseMaterial}
+                showToast={showToast}
+              />
             </motion.div>
           )}
 

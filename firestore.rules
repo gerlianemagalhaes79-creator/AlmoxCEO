@@ -153,6 +153,40 @@ service cloud.firestore {
              data.dismissedAt is string && data.dismissedAt.size() <= 64;
     }
 
+    function isValidPurchasePlan(data) {
+      return data.keys().hasAll(['title', 'status', 'horizonMonth', 'horizonDays', 'windowDays', 'safetyMargin', 'locationFilter', 'totalItems', 'totalUnits', 'totalEstimatedCost', 'items', 'createdAt', 'updatedAt', 'createdBy']) &&
+             data.keys().hasOnly(['title', 'protocol', 'status', 'observations', 'horizonMonth', 'horizonDays', 'windowDays', 'safetyMargin', 'locationFilter', 'totalItems', 'totalUnits', 'totalEstimatedCost', 'items', 'createdAt', 'updatedAt', 'createdBy', 'createdByName']) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             (!('protocol' in data) || (data.protocol is string && data.protocol.size() <= 100)) &&
+             data.status in ['Rascunho', 'Enviado para Compras', 'Aprovado/Empenhado', 'Concluído', 'Cancelado'] &&
+             (!('observations' in data) || (data.observations is string && data.observations.size() <= 2000)) &&
+             data.horizonMonth is string && data.horizonMonth.size() <= 16 &&
+             data.horizonDays is number && data.horizonDays >= 1 &&
+             data.windowDays in [90, 180, 365] &&
+             data.safetyMargin in ['0%', '10%', '20%', '30d', '60d'] &&
+             data.locationFilter in ['Almoxarifado', 'Farmácia', 'Todos'] &&
+             data.totalItems is number && data.totalItems >= 0 &&
+             data.totalUnits is number && data.totalUnits >= 0 &&
+             data.totalEstimatedCost is number && data.totalEstimatedCost >= 0 &&
+             data.items is list && data.items.size() <= 500 &&
+             (data.items.size() == 0 || data.items[0] is map) &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64 &&
+             data.createdBy is string && data.createdBy.size() <= 150 &&
+             (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 150));
+    }
+
+    function isValidHiddenPurchaseItem(data) {
+      return data.keys().hasAll(['materialKey', 'name', 'hiddenAt', 'hiddenBy']) &&
+             data.keys().hasOnly(['materialKey', 'name', 'category', 'reason', 'hiddenAt', 'hiddenBy']) &&
+             data.materialKey is string && data.materialKey.size() >= 1 && data.materialKey.size() <= 256 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 250 &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 500)) &&
+             data.hiddenAt is string && data.hiddenAt.size() <= 64 &&
+             data.hiddenBy is string && data.hiddenBy.size() <= 150;
+    }
+
     // --- Collection Rules ---
 
     match /users/{email} {
@@ -282,6 +316,22 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get, list: if true;
       allow create, update, delete: if isAlmoxarifado() && !isDirector() && isValidId(settingId);
+    }
+
+    match /purchase_plans/{planId} {
+      allow get: if isSignedIn() && (isAlmoxarifado() || isDirector()) && isValidId(planId);
+      allow list: if isSignedIn() && (isAlmoxarifado() || isDirector());
+      allow create: if isAlmoxarifado() && !isDirector() && isValidId(planId) && isValidPurchasePlan(incoming());
+      allow update: if isAlmoxarifado() && !isDirector() && isValidId(planId) && isValidPurchasePlan(incoming());
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(planId);
+    }
+
+    match /purchase_hidden_items/{itemId} {
+      allow get: if isSignedIn() && (isAlmoxarifado() || isDirector()) && isValidId(itemId);
+      allow list: if isSignedIn() && (isAlmoxarifado() || isDirector());
+      allow create: if isAlmoxarifado() && !isDirector() && isValidId(itemId) && isValidHiddenPurchaseItem(incoming());
+      allow update: if isAlmoxarifado() && !isDirector() && isValidId(itemId) && isValidHiddenPurchaseItem(incoming());
+      allow delete: if isAlmoxarifado() && !isDirector() && isValidId(itemId);
     }
   }
 }
