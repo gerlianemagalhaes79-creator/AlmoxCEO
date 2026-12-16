@@ -4230,7 +4230,10 @@ export default function App() {
 
       consumptionTransactions.forEach(t => {
         const item = items.find(i => i.id === t.item_id);
-        const category = item?.category || 'Outros';
+        const matchingNamedItem =
+          items.find(i => !i.deletedAt && normalizeString(i.name) === normalizeString(t.item_name) && i.category) ||
+          items.find(i => normalizeString(i.name) === normalizeString(t.item_name));
+        const category = item?.category || matchingNamedItem?.category || 'Outros';
         
         if (pcaCategory !== 'all' && category !== pcaCategory) return;
 
@@ -4238,13 +4241,23 @@ export default function App() {
           groupedData[category] = {};
         }
 
+        const resolvedUnit = (
+          item?.unit_measure?.trim() ||
+          (t as any).unit_measure?.trim() ||
+          items.find(i => !i.deletedAt && normalizeString(i.name) === normalizeString(t.item_name) && i.unit_measure?.trim())?.unit_measure?.trim() ||
+          items.find(i => normalizeString(i.name) === normalizeString(t.item_name) && i.unit_measure?.trim())?.unit_measure?.trim() ||
+          'Unidade (UN)'
+        );
+
         const itemName = t.item_name;
         if (!groupedData[category][itemName]) {
           groupedData[category][itemName] = {
             name: itemName,
             quantity: 0,
-            unit: item?.description || 'UN'
+            unit: resolvedUnit
           };
+        } else if (groupedData[category][itemName].unit === 'Unidade (UN)' && resolvedUnit !== 'Unidade (UN)') {
+          groupedData[category][itemName].unit = resolvedUnit;
         }
         groupedData[category][itemName].quantity += t.quantity;
       });
