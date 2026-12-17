@@ -7040,7 +7040,7 @@ export default function App() {
     });
 
   return (
-    <div className="min-h-screen bg-[#F5F5F4] text-[#1C1917] font-sans">
+    <div className="min-h-screen w-full flex flex-col bg-[#F5F5F4] text-[#1C1917] font-sans">
       {/* Mobile Header */}
       <header className="lg:hidden fixed top-0 left-0 right-0 h-16 bg-slate-900 border-b border-slate-800 flex items-center justify-between px-4 z-20 text-white shadow-md">
         <div className="flex items-center gap-2.5">
@@ -7352,9 +7352,10 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="lg:ml-64 p-4 lg:p-10 max-w-7xl mx-auto mt-16 lg:mt-0">
-        <header className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-4 mb-6 lg:mb-10">
-          <div>
+      <main className="lg:pl-64 w-full min-w-0 flex-1 mt-16 lg:mt-0">
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+        <header className="flex flex-col lg:flex-row justify-between lg:items-center w-full gap-4 mb-6 lg:mb-8">
+          <div className="min-w-0">
             <h2 className="text-xl lg:text-3xl font-bold tracking-tight mb-1">
               {activeTab === 'dashboard' && 'Visão Geral'}
               {activeTab === 'inventory' && 'Gerenciamento de Estoque'}
@@ -7456,7 +7457,7 @@ export default function App() {
               )}
             </div>
           
-          <div className="flex gap-4 items-center">
+          <div className="w-full lg:w-auto flex flex-wrap gap-3 items-center justify-between sm:justify-end shrink-0">
             <div className="relative">
               <button 
                 onClick={() => setShowNotifications(!showNotifications)}
@@ -7562,12 +7563,12 @@ export default function App() {
             </div>
 
             {activeTab !== 'inventory' && (
-              <div className="relative">
+              <div className="relative flex-1 sm:flex-initial min-w-[200px] sm:w-64">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
                 <input 
                   type="text" 
                   placeholder="Buscar insumos e lotes..."
-                  className="pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-2xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 w-64 text-slate-800 shadow-sm transition-all"
+                  className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-2xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 shadow-sm transition-all"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
@@ -7599,10 +7600,10 @@ export default function App() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className="space-y-8"
+              className="w-full space-y-8"
             >
               {/* 4 Primary KPI Stats Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 {/* Card 1: Volume Total */}
                 <div className="bg-white rounded-xl border border-blue-100/80 shadow-xs hover:shadow-sm hover:border-blue-200 transition-all duration-200 overflow-hidden group relative">
                   <div className="h-1 w-full bg-gradient-to-r from-blue-600 to-cyan-500" />
@@ -7777,7 +7778,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+                  <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
                     {categoryDistribution.map((cat) => {
                       const displayPercentage = distribViewMode === 'types' ? cat.typePercentage : cat.unitPercentage;
                       return (
@@ -7790,8 +7791,8 @@ export default function App() {
                           className="p-4 rounded-2xl bg-slate-50/70 border border-slate-100 hover:border-blue-300 hover:bg-blue-50/50 transition-all cursor-pointer group"
                           title={`Clique para ver os produtos da categoria ${cat.category} no estoque`}
                         >
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-bold text-slate-800 truncate max-w-[170px] group-hover:text-blue-700 transition-colors">{cat.category}</span>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="text-xs font-bold text-slate-800 truncate min-w-0 group-hover:text-blue-700 transition-colors">{cat.category}</span>
                             <span className="text-xs font-black text-blue-700 bg-blue-100/70 group-hover:bg-blue-600 group-hover:text-white transition-all px-2.5 py-0.5 rounded-md">
                               {distribViewMode === 'types' ? `${cat.count} ${cat.count === 1 ? 'tipo' : 'tipos'}` : `${cat.totalQty.toLocaleString('pt-BR')} un`}
                             </span>
@@ -7818,7 +7819,7 @@ export default function App() {
               )}
 
               {/* Bento Grid Split Columns */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 {/* Left Column: Central de Alertas Críticos (5/12 cols) */}
                 <div className="lg:col-span-5 bg-white rounded-3xl border border-blue-100 shadow-sm overflow-hidden space-y-0">
                   <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white p-5 flex items-center justify-between">
@@ -8168,6 +8169,7 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
+              className="w-full"
             >
               <InventoryView
                 items={items}
@@ -8210,9 +8212,9 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-4"
+              className="w-full space-y-4"
             >
-              <div className="bg-white p-4 rounded-3xl border border-[#E7E5E4] shadow-sm space-y-4">
+              <div className="w-full bg-white p-4 rounded-3xl border border-[#E7E5E4] shadow-sm space-y-4">
                 <div className="flex flex-wrap justify-between items-center gap-3">
                   <div className="flex items-center gap-4">
                     <h3 className="text-lg font-bold text-[#1C1917]">Histórico de Movimentações</h3>
@@ -8349,8 +8351,8 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
+              <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                <div className="overflow-x-auto w-full">
                   <table className="w-full text-left border-collapse min-w-[1200px]">
                   <thead>
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
@@ -8579,10 +8581,10 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
-              className="space-y-8"
+              className="w-full space-y-8"
             >
               {/* Executive Reports Banner - Minimalist & Clean Light Theme */}
-              <div className="bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
+              <div className="w-full bg-white p-6 sm:p-7 rounded-2xl border border-slate-200/80 shadow-xs text-slate-900">
                 <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                   <div className="space-y-1.5 max-w-2xl">
                     <div className="flex flex-wrap items-center gap-2">
@@ -8631,7 +8633,7 @@ export default function App() {
               </div>
 
               {/* Reports Navigation Sub-Tabs */}
-              <div className="flex items-center gap-3 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm overflow-x-auto">
+              <div className="w-full flex items-center gap-3 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm overflow-x-auto">
                 <button
                   onClick={() => setReportsTab('overview')}
                   className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 transition-all shrink-0 ${
@@ -8677,8 +8679,8 @@ export default function App() {
               </div>
 
               {reportsTab === 'overview' && (
-                <div className="space-y-8">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="w-full space-y-8">
+              <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Print Requests Section - Only for Admin */}
                 {hasFullView && (
                   <div className="bg-white p-6 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all duration-300 relative overflow-hidden group">
@@ -8812,7 +8814,7 @@ export default function App() {
               </div>
 
               {/* KPI Stats Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 {hasFullView ? (
                   <>
                     {/* Card 1: Entradas */}
@@ -8948,7 +8950,7 @@ export default function App() {
               </div>
 
               {/* Charts Grid */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Movement Chart */}
                 <div className="bg-white p-6 sm:p-8 rounded-3xl border border-blue-100/80 shadow-sm hover:shadow-md transition-all">
                   <div className="flex items-center justify-between mb-6">
@@ -9364,7 +9366,7 @@ export default function App() {
                     </div>
                   </div>
                   
-                  <div className="overflow-x-auto rounded-2xl border border-slate-100">
+                  <div className="overflow-x-auto w-full rounded-2xl border border-slate-100">
                     <table className="w-full text-left border-collapse min-w-[650px]">
                       <thead>
                         <tr className="bg-slate-50/80 border-b border-slate-200/80">
@@ -9476,7 +9478,7 @@ export default function App() {
                     </div>
 
                     {/* Filter Parameters */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
+                    <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
                       <div>
                         <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
                           Origem dos Dados
@@ -9565,7 +9567,7 @@ export default function App() {
                   </div>
 
                   {/* Printable Document A4 Canvas Container (Landscape Orientation) */}
-                  <div className="bg-slate-200/80 p-4 sm:p-8 rounded-3xl border border-slate-300 flex justify-center shadow-inner overflow-x-auto">
+                  <div className="w-full bg-slate-200/80 p-4 sm:p-8 rounded-3xl border border-slate-300 flex justify-center shadow-inner overflow-x-auto">
                     <div
                       ref={quantitativoReportRef}
                       className="bg-white w-full max-w-[1120px] p-8 sm:p-12 shadow-2xl rounded-xl border border-slate-300 text-slate-900 space-y-6 relative font-sans shrink-0"
@@ -9779,7 +9781,7 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+                    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                       {/* Upload Zone */}
                       <div className="lg:col-span-5 space-y-4">
                         {isAlmoxarifado ? (
@@ -9936,6 +9938,7 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
+              className="w-full"
             >
               <PurchasePlanning
                 items={items}
@@ -9965,9 +9968,9 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-8"
+              className="w-full space-y-8"
             >
-              <div className="flex justify-between items-center">
+              <div className="w-full flex flex-wrap justify-between items-center gap-4">
                 <h3 className="text-2xl font-black">Gerenciamento de Usuários</h3>
                 {isAlmoxarifado && (
                   <button 
@@ -9980,7 +9983,7 @@ export default function App() {
               </div>
 
               {isAlmoxarifado && isRegistering && (
-                <div className="bg-white p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm max-w-2xl">
+                <div className="w-full bg-white p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm">
                   <div className="flex justify-between items-center mb-6">
                     <h4 className="text-lg font-bold">Cadastrar Novo Usuário</h4>
                     <button onClick={() => setIsRegistering(false)} className="text-[#A8A29E] hover:text-[#1C1917]">
@@ -10074,8 +10077,8 @@ export default function App() {
                 </div>
               )}
 
-              <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
+              <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                <div className="overflow-x-auto w-full">
                 <table className="w-full text-left border-collapse min-w-[700px]">
                   <thead>
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
@@ -10152,16 +10155,16 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-8"
+              className="w-full space-y-8"
             >
               {/* Deleted Items */}
-              <div className="space-y-4">
+              <div className="w-full space-y-4">
                 <div className="flex items-center gap-2 px-2">
                   <Package className="text-[#78716C]" size={20} />
                   <h3 className="font-bold text-[#1C1917]">Itens Excluídos</h3>
                 </div>
-                <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                  <div className="overflow-x-auto">
+                <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                  <div className="overflow-x-auto w-full">
                     <table className="w-full text-left border-collapse min-w-[600px]">
                     <thead>
                       <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
@@ -10218,13 +10221,13 @@ export default function App() {
               </div>
 
               {/* Deleted Requests */}
-              <div className="space-y-4">
+              <div className="w-full space-y-4">
                 <div className="flex items-center gap-2 px-2">
                   <FileText className="text-[#78716C]" size={20} />
                   <h3 className="font-bold text-[#1C1917]">Solicitações Excluídas</h3>
                 </div>
-                <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                  <div className="overflow-x-auto">
+                <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                  <div className="overflow-x-auto w-full">
                     <table className="w-full text-left border-collapse min-w-[600px]">
                     <thead>
                       <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
@@ -10281,13 +10284,13 @@ export default function App() {
               </div>
 
               {/* Deleted Transactions */}
-              <div className="space-y-4">
+              <div className="w-full space-y-4">
                 <div className="flex items-center gap-2 px-2">
                   <History className="text-[#78716C]" size={20} />
                   <h3 className="font-bold text-[#1C1917]">Movimentações Excluídas</h3>
                 </div>
-                <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                  <div className="overflow-x-auto">
+                <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                  <div className="overflow-x-auto w-full">
                     <table className="w-full text-left border-collapse min-w-[500px]">
                     <thead>
                       <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
@@ -10346,10 +10349,11 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-6"
+              className="w-full space-y-6"
             >
-              <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                <table className="w-full text-left border-collapse">
+              <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                <div className="overflow-x-auto w-full">
+                <table className="w-full text-left border-collapse min-w-[700px]">
                   <thead>
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
                       <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Nº / Data</th>
@@ -10418,6 +10422,7 @@ export default function App() {
                     ))}
                   </tbody>
                 </table>
+                </div>
                 {requests.filter(req => !req.deletedAt && !req.isReturn).length === 0 && (
                   <div className="p-20 text-center">
                     <FileText className="mx-auto text-[#E7E5E4] mb-4" size={48} />
@@ -10434,10 +10439,11 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-6"
+              className="w-full space-y-6"
             >
-              <div className="bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
-                <table className="w-full text-left border-collapse">
+              <div className="w-full bg-white rounded-3xl border border-[#E7E5E4] shadow-sm overflow-hidden">
+                <div className="overflow-x-auto w-full">
+                <table className="w-full text-left border-collapse min-w-[650px]">
                   <thead>
                     <tr className="bg-[#FAFAF9] border-bottom border-[#E7E5E4]">
                       <th className="px-6 py-4 font-bold text-sm text-[#78716C] uppercase tracking-wider">Nº / Data</th>
@@ -10509,6 +10515,7 @@ export default function App() {
                     ))}
                   </tbody>
                 </table>
+                </div>
                 {requests.filter(r => r.sector === selectedSector).length === 0 && (
                   <div className="p-20 text-center">
                     <FileText className="mx-auto text-[#E7E5E4] mb-4" size={48} />
@@ -10525,9 +10532,9 @@ export default function App() {
               initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -20 }}
-              className="space-y-8"
+              className="w-full space-y-8"
             >
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8">
                 {/* Top Requested */}
                 <div className="bg-white p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm">
                   <div className="flex items-center gap-3 mb-6">
@@ -10617,9 +10624,9 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-2xl mx-auto space-y-8"
+              className="w-full space-y-8"
             >
-              <div className="bg-white p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm">
+              <div className="w-full bg-white p-6 sm:p-8 rounded-[32px] border border-[#E7E5E4] shadow-sm">
                 <div className="flex justify-between items-center mb-6">
                   <h3 className="text-2xl font-black">
                     {editingRequest ? 'Editar Solicitação' : 'Nova Solicitação'}
@@ -10821,6 +10828,7 @@ export default function App() {
           )}
 
         </AnimatePresence>
+        </div>
       </main>
 
       {/* Modals */}

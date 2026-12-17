@@ -773,9 +773,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const cellPadY = density === 'compact' ? 'py-2' : 'py-3.5';
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-4">
       {/* Location Header Bar */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-3xl border border-slate-200">
+      <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white p-4 rounded-3xl border border-slate-200">
         {hasFullView ? (
           <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl border border-slate-200/80">
             <button
@@ -832,7 +832,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       </div>
 
       {/* 4 Clickable Summary & Quick Filter Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
           onClick={() => setQuickFilter('all')}
@@ -1150,7 +1150,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto w-full">
             <table className="w-full text-left border-collapse min-w-[1100px]">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -1578,7 +1578,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                   Ordenados por vencimento (FEFO)
                                 </span>
                               </div>
-                              <div className="overflow-x-auto">
+                              <div className="overflow-x-auto w-full">
                                 <table className="w-full text-left border-collapse text-xs">
                                   <thead>
                                     <tr className="border-b border-slate-100 text-[11px] font-bold text-slate-500">

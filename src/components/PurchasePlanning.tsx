@@ -1137,9 +1137,9 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-6">
       {/* Parameter Header & Sub-tab Bar */}
-      <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-5">
+      <div className="w-full bg-white rounded-3xl border border-slate-200 p-6 space-y-5">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div>
             <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
@@ -1209,7 +1209,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
         </div>
 
         {/* Configurable Calculation Parameters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Horizonte Alvo (Mês + Ano) */}
           <div className="min-w-0">
             <label className="block text-xs font-bold text-slate-600 mb-1.5">
@@ -1404,7 +1404,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
             </div>
           ) : (
             <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto w-full">
                 <table className="w-full text-left border-collapse min-w-[1160px]">
                   <thead>
                     <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -1682,9 +1682,9 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
 
       {/* ==================== SUB-TAB 2: RADAR DE RISCOS ==================== */}
       {subTab === 'risks' && (
-        <div className="space-y-6">
+        <div className="w-full space-y-6">
           {/* KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200">
               <p className="text-xs font-semibold text-slate-500">Zerados ou Urgentes (&le; 30d)</p>
               <p className="text-2xl font-extrabold text-rose-700 mt-1 tabular-nums">{zeroUrgentRisks.length}</p>
@@ -1723,7 +1723,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
             {zeroUrgentRisks.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">Nenhum item zerado ou com cobertura crítica no momento.</div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto w-full">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -1775,7 +1775,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
             {allExpiringRisks.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">Nenhum lote em risco de vencimento antes do consumo previsto.</div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto w-full">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -1812,8 +1812,8 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
           </div>
 
           {/* 3. Demanda Reprimida & 4. Déficit sem Preço */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="w-full bg-white rounded-3xl border border-slate-200 overflow-hidden">
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900">3. Demanda Reprimida dos Setores</h3>
@@ -1824,7 +1824,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
               {repressedRisks.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500">Nenhuma demanda reprimida identificada na janela histórica.</div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto w-full">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -1862,7 +1862,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
               {noPriceDeficitRisks.length === 0 ? (
                 <div className="p-8 text-center text-xs text-slate-500">Todos os itens com necessidade de compra possuem preço unitário cadastrado.</div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto w-full">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -2049,7 +2049,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
                         )}
                       </div>
 
-                      <div className="overflow-x-auto">
+                      <div className="overflow-x-auto w-full">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
                             <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -2138,7 +2138,7 @@ export const PurchasePlanning: React.FC<PurchasePlanningProps> = ({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto w-full">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
